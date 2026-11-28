@@ -11,6 +11,8 @@ Main is `410bb088263946e72f12e2b0ced322fd6a48ce54`. PR #330 landed at `00b2e70c0
 
 Detailed inspection #324 remains draft and unmerged. Its newer signed validation `d1d7475630a1ce8c780917f96b2be4d370fe6c44` integrates this main; six local/database gates passed, but browser startup exceeded the unchanged deadline and the retry could not start an FSEvent stream. Original branch handoff, normal browser qualification, authorized landing and Castles steward acceptance remain pending. [Current inspection checkpoint](https://github.com/OpenCoven/coven-agents/issues/322#issuecomment-7181039489)
 
+A subsequent [Castles #21 review](https://github.com/OpenCoven/coven-castles/pull/21#pullrequestreview-6072101358) found that detail-mode preflight can report ready when legacy and detailed attachment readings disagree or required legacy fields are malformed or missing. The Castles implementer owns both fixes and focused regressions. Repeat the pair replay on the revised consumer before steward acceptance. The earlier 40 compatibility cases cover the original fixture set.
+
 Issue #300 is currently closed, but its retained checkpoint still says the installed version is unverified. Preserve that limitation: a configured package pin is not an observed binary. The lifecycle owner must supply a trusted exact-bound read-only observation or an explicit acceptance of the limitation, and the Castles owner must qualify its manifest comparison. This reconciliation neither reopens the issue nor treats closure as installed-version proof. Generation-3 provisioning and authenticated CLI execution remain separately gated under #262; #323's platform decision and all live subscriber/billing gates remain unresolved. Release remains NO-GO.
 
 
