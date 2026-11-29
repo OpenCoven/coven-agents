@@ -38,6 +38,8 @@ print(call(f"/api/runs/{run_id}")["run"]["status"])
 
 GET `/api/runs/{runId}/events` with the events scope to stream SSE. Reconnect with the last observed numeric event ID in `Last-Event-ID`. POST to `/api/runs/{runId}/stop` with the stop scope to request cancellation. A stop-only credential receives an empty 202 while cancellation is in progress or an empty 204 after it completes. A credential with both stop and read scope receives the run snapshot. GET `/api/runs/{runId}` with the read scope for terminal state. Inspection uses POST `/api/agents/{agentId}/sandbox/inspection` with its own scope and the expected sandbox ID and generation. Use the same operation ID when retrying the same start. Returning a pre-existing snapshot on replay requires the originating credential and read scope.
 
+To distinguish missing provider metadata from a reported empty attachment or TTL, send `"includeProviderMetadata": true` in the inspection request body. On an observed result, read `observed.providerMetadata`. Its `autoDestroyAtConfigured`, `linkedSandbox` and `warmPool` fields are null when the corresponding Daytona field is omitted, false when explicitly null, and true when a value is configured. Its `volumes` field is null for an unreported list and otherwise contains the reported count, including zero. Malformed metadata still produces provider unavailability. The nested `platform.os` and `platform.architecture` fields are null because Daytona SDK 0.231.1 exposes neither value on the exact-ID Sandbox response. A consumer that infers a platform from its qualified snapshot pin must track that inference separately. Clients that omit the option receive the original v1 response shape.
+
 ## Migrations and rollback
 
 The runner-first migration order is 0044 for run binding, 0045 for its consistency check and 0046 for scoped credentials. If this chain lands first, the billing branch needs a new migration generated against 0046. Check migration history before applying either branch to an existing environment. Use disposable PostgreSQL 16 to run `pnpm db:verify` and `pnpm test:e2e:hermetic` locally.
@@ -52,9 +54,9 @@ After a successful bind, even a start that omits the optional sandbox expectatio
 
 Migration 0047 adds the persistent agent pin after the owner-credential migration. If the runner stack lands first, regenerate billing’s pending migration against 0047. Before rolling back the application, suspend new admissions for pinned agents and drain their queued runs while pin enforcement is available. Preserve the recorded IDs, generations and run evidence.
 
-## Inspection metadata proposed in PR #324
+## Read sandbox inspection metadata
 
-Send the inspection-scoped request to `POST /api/agents/{agentId}/sandbox/inspection` with the bound sandbox ID and generation. To request the proposed detail block, use this body.
+Send the inspection-scoped request to `POST /api/agents/{agentId}/sandbox/inspection` with the bound sandbox ID and generation. To request provider metadata, use this body.
 
 ```json
 {"expectedSandboxId":"sandbox-a","expectedGeneration":3,"includeProviderMetadata":true}
@@ -134,3 +136,9 @@ The following synthetic HTTP 200 response illustrates the opt-in contract. Withi
   "version": 1
 }
 ```
+
+## Attempt identity and admission
+
+Read `run.id` and optional `run.attemptRef` from the authorized run snapshot. The server omits the reference until it prepares an attempt. Store the pair as opaque identifiers. Replaying the same operation and payload, reconnecting, or reading after cleanup returns the current or final reference. A new preparation allocates a fresh reference. The [prepared run fixture](fixtures/owner-run-attempt.json) shows a queued run after preparation and before launch.
+
+When an agent already has a queued or running run or outstanding attempt cleanup, a distinct bound start returns HTTP 409 with `error.code` equal to `sandbox_binding_refused`, `error.details` equal to `fence_outstanding` and `error.retryable` equal to `false`. The refused operation creates no run. After terminal cleanup, a new bound operation can start.

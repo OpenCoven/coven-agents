@@ -6,6 +6,19 @@ This roadmap describes delivery outcomes, gates, and evidence. GitHub issues tra
 
 Phase 0 requires current delivery issues, no `AT RISK` worktrees, a secondary-worktree count within the repository soft cap, a frozen dependency install, and current generated application artifacts. Hygiene, lint, typecheck, unit tests, and production build must pass before a later wave advances.
 
+## Delivery checkpoint — 2026-11-25
+
+Merged repository work is on main `b5fba6d625e75401022e2c5bbff479a0d7f5fc72`. #320/#299, #330/#328 and #327/#326 have landed repository acceptance. GitHub issues remain the task and acceptance authority. Detailed inspection #324 has landed. Castles acceptance, installed target versions and deployment remain separate gates. Keep Phase 0 until the exact promoted source passes its required gates and the shared-worktree and release blockers are resolved.
+
+| Delivery | Current boundary | Next proof |
+| --- | --- | --- |
+| [#299 / #320](https://github.com/OpenCoven/coven-agents/pull/320) | Landed and #299 closed; exact-head normal browser and landed acceptance replay pass | Target installed-version and consumer pin adoption remain separately owned |
+| [#326 / #327](https://github.com/OpenCoven/coven-agents/pull/327) | Landed at `410bb088`; #326 closed after HTTP, PostgreSQL and upgrade acceptance | Castles #3 owner evaluates the landed fixture and consumer pin; no accepted pin changed |
+| [#328 / #330](https://github.com/OpenCoven/coven-agents/pull/330) | Landed at `00b2e70`; #328 closed after source acceptance and normal browser replay | Operator qualifies generation-3 snapshot, observed binaries and authenticated canonical execution under #262 |
+| [#322 / #324](https://github.com/OpenCoven/coven-agents/pull/324) | Producer landed at `b5fba6d`. Replay passed against Castles `efdb98c`. | Castles #2 steward records acceptance of the pair. [Landed-pair replay and steward request](https://github.com/OpenCoven/coven-castles/issues/2#issuecomment-7256058736) |
+
+The remaining sequence and one owner/action per open issue are recorded in the [implementation sequence](docs/roadmap/implementation-sequence.md). The [verification matrix](docs/roadmap/verification-matrix.md) separates the passing composed validation from source-head browser failures and pending delivery gates. [Release readiness](docs/roadmap/release-readiness.md) remains a no-go until its operator evidence and approval gates are complete.
+
 ## Delivery sequence
 
 ### Phase 0: Baseline
@@ -39,8 +52,7 @@ Keep delivery issues current, resolve repository hygiene risks, and prove every 
 ### Wave 3: Certify
 
 - Prove contract conformance across runner implementations.
-- Exercise Daytona, application, browser, demo, and subscriber paths in realistic
-  environments.
+- Exercise Daytona, application, browser, demo, and subscriber paths in realistic environments.
 - Preflight deployment configuration and dependencies.
 - Trace requests through execution and expose reliability metrics.
 - Prove recovery from crashes and abandoned work.
@@ -84,9 +96,7 @@ A phase or wave cannot advance while any of these conditions holds:
 - a red required verification row;
 - missing rollback or recovery evidence for a release-affecting change.
 
-Later waves receive detailed implementation lanes only after promotion. This
-keeps later outcomes flexible until earlier work settles their interfaces and
-constraints.
+Later waves receive detailed implementation lanes only after promotion. This keeps later outcomes flexible until earlier work settles their interfaces and constraints.
 
 ## Evidence and operating docs
 
