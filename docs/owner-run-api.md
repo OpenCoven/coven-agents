@@ -62,7 +62,7 @@ Send the inspection-scoped request to `POST /api/agents/{agentId}/sandbox/inspec
 {"expectedSandboxId":"sandbox-a","expectedGeneration":3,"includeProviderMetadata":true}
 ```
 
-The following synthetic HTTP 200 response illustrates the opt-in contract. Within `observed.providerMetadata`, null means unknown, false means observed absence under the application convention, and zero means an explicitly empty volume list. The producer maps an undefined scalar to unknown and a runtime-null scalar to absence. Detailed consumers use the nested values even when a legacy field has a different default. Omitting the option preserves the legacy response. Daytona SDK 0.231.1 exposes neither OS nor architecture on this exact-ID read. Castles separately evaluates its pinned snapshot policy.
+The following synthetic HTTP 200 response illustrates the opt-in contract. Within `observed.providerMetadata`, null means unknown, false means observed absence under the application convention, and zero means an explicitly empty volume list. The producer maps an undefined scalar to unknown and a runtime-null scalar to absence. The reviewed Castles caller preserves a nested unknown when the legacy value is false or zero. A positive legacy reading must agree with its detailed counterpart. Missing, mistyped or contradictory legacy fields produce `inspection_contract_violation`. Omitting the option preserves the legacy response. Daytona SDK 0.231.1 exposes neither OS nor architecture on this exact-ID read. Castles separately evaluates its pinned snapshot policy.
 
 ```json
 {
@@ -136,6 +136,8 @@ The following synthetic HTTP 200 response illustrates the opt-in contract. Withi
   "version": 1
 }
 ```
+
+HTTP 200 means the inspection returned an observation. For the example above, the reviewed Castles caller renders `incompatible`. Negotiating detail adds `metadata_missing` for `autoDestroyAtConfigured` and `warmPool`; the explicit `linkedSandbox: false` and `volumes: 0` survive parsing. The human summary includes “platform not reported (policy: linux from the qualified snapshot)”.
 
 ## Attempt identity and admission
 

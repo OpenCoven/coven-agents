@@ -2,7 +2,7 @@
 
 ## Sandbox inspection delivery
 
-Producer #324 landed at `b5fba6d625e75401022e2c5bbff479a0d7f5fc72`. Castles #21 targets main at consumer head `efdb98cf8a20abd1cfb6e5565ba675d91a28e175`. #32 targets the #21 branch and adds the reviewed renderer at `012b1d4d376c9781286a39db7bb7e075d986413b`. The #2 steward owns acceptance and coordination of the stacked landing. Verify the resulting Castles main revision before changing the accepted pin or closing either issue. [Verification matrix](verification-matrix.md#sandbox-inspection-candidates)
+Producer #324 landed at `b5fba6d625e75401022e2c5bbff479a0d7f5fc72`. Castles #21 targets main at consumer head `efdb98cf8a20abd1cfb6e5565ba675d91a28e175`. #32 targets the #21 branch and adds the reviewed renderer at `012b1d4d376c9781286a39db7bb7e075d986413b`. The #2 steward owns acceptance and coordination of the stacked landing. For #322, replay default and detailed TTL and attachment readings on the landed consumer after the steward accepts the pin. For #323, BunsDev must also decide separately whether unknown OS and unknown architecture satisfy the reporting requirement for SDK 0.231.1. If either requires an observation, record the authorized exact-ID source for that field. [Verification matrix](verification-matrix.md#sandbox-inspection-candidates)
 
 ## Current delivery checkpoint
 
