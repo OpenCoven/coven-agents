@@ -1,17 +1,25 @@
 # Current repository state
 
-- Snapshot date: 2026-11-23
-- Repository baseline: `6d7f257d2793f1091877678e0e2e7c5daecadb30`
+- Snapshot date: 2026-11-25
+- Repository baseline: `410bb088263946e72f12e2b0ced322fd6a48ce54`
 - Deployment and live-provider state: not requalified by this repository snapshot
 - Evidence class: verified repository and local contract evidence, retained infrastructure cutover and Production-config operator evidence, a public exact-build guest replay, a non-promoted exact latest-main production candidate, and an exact production Daytona snapshot receipt
 
 The historical infrastructure receipts summarized below include merged P0 repository certification through PR #183, the replay-timeline correction in PR #184, the public exact-build guest replay recorded by PR #185, unreachable UI removal in PR #186, retained exact-preview and hermetic receipts in PR #187, the subscriber launch runbook in PR #188, the fenced Daytona resource-repair path in PR #198, and definitive provider rejection handling in PR #200, the sanitized blocker receipt in PR #201, and the coordinated team console in PR #199. PR #266 added actionable bounded snapshot verification failures, and PR #267 added the exact protected snapshot receipt and shared diagnostic deadline. It distinguishes those completed boundaries and the successful Production-config operator checks from pending persistent Daytona lifecycle, subscriber certification, observation-window, and full product release approval.
 
-## Current delivery and acceptance
+## Landed delivery correction — 2026-11-25
+
+The November 25 baseline was `410bb088263946e72f12e2b0ced322fd6a48ce54`. PR #330 landed at `00b2e70c012a65ff040b1bb315a5b92e784f46d0` and #328 is closed after [landed source acceptance](https://github.com/OpenCoven/coven-agents/issues/328#issuecomment-7159507583); PR #327 landed at `410bb088263946e72f12e2b0ced322fd6a48ce54` and #326 is closed after [landed HTTP, PostgreSQL and migration acceptance](https://github.com/OpenCoven/coven-agents/issues/326#issuecomment-7159565113). Together with #320/#299, all three primary repository closure candidates are complete. The November 25 refresh reported seven open issues and nine open PRs, compared with the original eleven issues and twelve PRs. Counts include separately owned contributions and are not a closure quota.
+
+Detailed inspection #324 landed at `b5fba6d625e75401022e2c5bbff479a0d7f5fc72` with the same tree as signed candidate `d1d7475630a1ce8c780917f96b2be4d370fe6c44`. Six local/database gates passed. Browser startup first exceeded the deadline on macOS, then failed to start an FSEvent stream. The unchanged Linux ARM64 suite passed with disposable PostgreSQL. Fresh replay against reviewed Castles consumer `efdb98cf8a20abd1cfb6e5565ba675d91a28e175` passed 40 compatibility cases, 81 recording-provider combinations, three controls and 16 refusal regressions. The Castles #2 steward owns acceptance and the pin decision. [Linux qualification](https://github.com/OpenCoven/coven-agents/issues/322#issuecomment-7240826140) · [Landed-pair replay and steward request](https://github.com/OpenCoven/coven-castles/issues/2#issuecomment-7256058736)
+
+Issue #300 is currently closed, but its retained checkpoint still says the installed version is unverified. Preserve that limitation: a configured package pin is not an observed binary. The lifecycle owner must supply a trusted exact-bound read-only observation or an explicit acceptance of the limitation, and the Castles owner must qualify its manifest comparison. This reconciliation neither reopens the issue nor treats closure as installed-version proof. Generation-3 provisioning and authenticated CLI execution remain separately gated under #262; #323's platform decision and all live subscriber/billing gates remain unresolved. Release remains NO-GO.
+
+## Earlier delivery evidence — 2026-11-23
 
 Main includes scoped owner credentials and inspection from #311, guarded binding from #312, contributor signing and hook safeguards, the account-keyed pack ledger from #317/#318, gate repair from #319 and Beads retirement from #321. Owner-read #320 landed at `6d7f257d2793f1091877678e0e2e7c5daecadb30`. Issues #299, #296, #297, #298, #225 and #226 are closed at their repository-contract boundaries. Their historical receipts do not certify a later deployment or a live subscriber journey.
 
-The public attempt-reference, Codex/Claude CLI and detailed-inspection changes remain separate unmerged candidates; the owner-read source is now landed. The current review and exact-head evidence are recorded in [#320](https://github.com/OpenCoven/coven-agents/pull/320), [#327](https://github.com/OpenCoven/coven-agents/pull/327), [#330](https://github.com/OpenCoven/coven-agents/pull/330) and [#324](https://github.com/OpenCoven/coven-agents/pull/324). The CLI review found and corrected a real auth.json persistence defect; the correction stages only supported fields and validates individual private values against the unchanged codec. A prior candidate's passing full suite is not evidence for a later head.
+At the historical 2026-11-23 checkpoint, the public attempt-reference, Codex/Claude CLI and detailed-inspection changes were separate unmerged candidates; the owner-read source is now landed. The current review and exact-head evidence are recorded in [#320](https://github.com/OpenCoven/coven-agents/pull/320), [#327](https://github.com/OpenCoven/coven-agents/pull/327), [#330](https://github.com/OpenCoven/coven-agents/pull/330) and [#324](https://github.com/OpenCoven/coven-agents/pull/324). The CLI review found and corrected a real auth.json persistence defect; the correction stages only supported fields and validates individual private values against the unchanged codec. A prior candidate's passing full suite is not evidence for a later head.
 
 Fresh owner-read qualification at `cda3c2b434db3f7bac3f5f8930e89e05d53c81ae` passed hygiene, lint, typecheck, build, 3,108 unit cases with 13 conditional skips and 36 disposable PostgreSQL cases with no skips. Earlier normal browser runs failed initial document/assets on unchanged main and this candidate. A later exact-head run at lower host load reached the input but failed while clicking a disabled/detaching Send button; its 60-second test and 120-second suite limits were unchanged. The retained Next trace recorded 144 HMR notifications over 95.8 seconds. After preserving the owned generated cache and rebuilding the unchanged candidate, its ordinary normal browser gate passed 35 cases with 16 existing conditional skips. This does not establish the full cause of earlier failures. The landed main replay passed 276 focused and 36 disposable PostgreSQL cases with zero skips; #299 is closed. Investigative font mocks did not contribute to certification.
 
@@ -25,7 +33,7 @@ The shared root checkout contains other workers' retained worktrees. Isolated ta
 
 ## Sandbox inspection as of November 23, 2026
 
-The merged v1 inspection response supports the default caller. It folds missing TTL and attachment metadata into booleans or a volume count. Producer PR #324 and Castles PR #21 propose an opt-in detail block that preserves unknown values. Both PRs are open, and #21 is stacked on Castles #18. The accepted Castles #2 revision remains `3e6d01539aecf2358c81f4561d856fcd89ef4413`. See the [verification matrix](verification-matrix.md#sandbox-inspection-candidates) for the tested pair, platform limitation and outstanding decisions. [Issue #322](https://github.com/OpenCoven/coven-agents/issues/322) · [Issue #323](https://github.com/OpenCoven/coven-agents/issues/323)
+At this November 23 checkpoint, the merged v1 inspection response supports the default caller. It folds missing TTL and attachment metadata into booleans or a volume count. Producer PR #324 and Castles PR #21 propose an opt-in detail block that preserves unknown values. Both PRs are open, and #21 is stacked on Castles #18. The accepted Castles #2 revision remains `3e6d01539aecf2358c81f4561d856fcd89ef4413`. See the [verification matrix](verification-matrix.md#sandbox-inspection-candidates) for the tested pair, platform limitation and outstanding decisions. [Issue #322](https://github.com/OpenCoven/coven-agents/issues/322) · [Issue #323](https://github.com/OpenCoven/coven-agents/issues/323)
 
 ## Implemented surfaces
 
@@ -85,7 +93,7 @@ The application baseline also includes the merged console, billing, deployment-p
 - Complete outbound policy evidence remains open.
 - Deployed evidence redaction, provider restart recovery, retention, export, and deletion require release-equivalent certification; local cross-surface redaction and hermetic recovery are verified.
 - Checkout, authority refresh, expiry, and owner-bound device authorization have deterministic local and browser coverage but still require retained release-equivalent provider evidence.
-- Only GitHub Copilot CLI has implemented event translation.
+- Copilot, Codex and Claude CLI event translation is implemented on main. Codex/Claude support is unrestricted-only; target installation, egress and authenticated execution still require approved operator evidence.
 - GitHub-capable team steps remain intentionally blocked until approved operations use a bounded production capability broker.
 - GitHub Actions remain intentionally disabled, so local gates are the only repository verification boundary.
 - Git-triggered Vercel deployments remain intentionally disabled.
