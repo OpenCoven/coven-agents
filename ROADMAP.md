@@ -8,14 +8,14 @@ Phase 0 requires current delivery issues, no `AT RISK` worktrees, a secondary-wo
 
 ## Delivery checkpoint — 2026-11-25
 
-Merged repository work is on main `410bb088263946e72f12e2b0ced322fd6a48ce54`. #320/#299, #330/#328 and #327/#326 have landed repository acceptance. GitHub issues remain the task and acceptance authority. Detailed inspection #324 remains unmerged; landed source does not establish deployment, installed target versions or accepted Castles pins. Keep Phase 0 until the exact promoted source passes its required gates and the shared-worktree and release blockers are resolved.
+Merged repository work is on main `b5fba6d625e75401022e2c5bbff479a0d7f5fc72`. #320/#299, #330/#328 and #327/#326 have landed repository acceptance. GitHub issues remain the task and acceptance authority. Detailed inspection #324 has landed. Castles acceptance, installed target versions and deployment remain separate gates. Keep Phase 0 until the exact promoted source passes its required gates and the shared-worktree and release blockers are resolved.
 
 | Delivery | Current boundary | Next proof |
 | --- | --- | --- |
 | [#299 / #320](https://github.com/OpenCoven/coven-agents/pull/320) | Landed and #299 closed; exact-head normal browser and landed acceptance replay pass | Target installed-version and consumer pin adoption remain separately owned |
 | [#326 / #327](https://github.com/OpenCoven/coven-agents/pull/327) | Landed at `410bb088`; #326 closed after HTTP, PostgreSQL and upgrade acceptance | Castles #3 owner evaluates the landed fixture and consumer pin; no accepted pin changed |
 | [#328 / #330](https://github.com/OpenCoven/coven-agents/pull/330) | Landed at `00b2e70`; #328 closed after source acceptance and normal browser replay | Operator qualifies generation-3 snapshot, observed binaries and authenticated canonical execution under #262 |
-| [#322 / #324](https://github.com/OpenCoven/coven-agents/pull/324) | Producer and Castles consumer pair reviewed with synthetic compatibility evidence | Qualify landed producer and obtain the required consumer steward/maintainer acceptance |
+| [#322 / #324](https://github.com/OpenCoven/coven-agents/pull/324) | Producer landed at `b5fba6d`. Replay passed against Castles `efdb98c`. | Castles #2 steward records acceptance of the pair. [Landed-pair replay and steward request](https://github.com/OpenCoven/coven-castles/issues/2#issuecomment-7256058736) |
 
 The remaining sequence and one owner/action per open issue are recorded in the [implementation sequence](docs/roadmap/implementation-sequence.md). The [verification matrix](docs/roadmap/verification-matrix.md) separates the passing composed validation from source-head browser failures and pending delivery gates. [Release readiness](docs/roadmap/release-readiness.md) remains a no-go until its operator evidence and approval gates are complete.
 
