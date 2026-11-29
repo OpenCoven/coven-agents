@@ -1,8 +1,24 @@
 # Verification matrix
 
+## Landed delivery correction — 2026-11-25
+
+The November 25 baseline was `410bb088263946e72f12e2b0ced322fd6a48ce54`. PR #330 landed at `00b2e70c012a65ff040b1bb315a5b92e784f46d0` and #328 is closed after [landed source acceptance](https://github.com/OpenCoven/coven-agents/issues/328#issuecomment-7159507583); PR #327 landed at `410bb088263946e72f12e2b0ced322fd6a48ce54` and #326 is closed after [landed HTTP, PostgreSQL and migration acceptance](https://github.com/OpenCoven/coven-agents/issues/326#issuecomment-7159565113). Together with #320/#299, all three primary repository closure candidates are complete. The November 25 refresh reported seven open issues and nine open PRs, compared with the original eleven issues and twelve PRs. Counts include separately owned contributions and are not a closure quota.
+
+| Landed scope | Retained exact-revision acceptance | Remaining boundary |
+| --- | --- | --- |
+| #330 at `00b2e70c012a65ff040b1bb315a5b92e784f46d0` | Landed six gates passed; 3,134 unit passes/18 skips, ten supplemental database cases, 36 PostgreSQL lifecycle cases, 401 focused source cases, and final unchanged browser replay 35 passes/16 conditional skips. The first watcher refusal, revoked-cookie timeout and chat-title timeout remain in the linked acceptance receipt. | Generation-3 target provisioning, observed installed binaries, authenticated canonical CLI tasks, cleanup and egress require separate operator authorization. |
+| #327 at `410bb088263946e72f12e2b0ced322fd6a48ce54` | Candidate seven gates passed: 3,134 unit passes/21 conditional skips, 39 PostgreSQL passes/zero skips and 35 browser passes/16 conditional skips. Landed replay passed 39 PostgreSQL cases plus two actual HTTP-handler/concurrent-connection cases and the populated repeat-upgrade check. | Castles #3 owns consumer mapping and accepted-pin adoption; no provider, deployed or human acceptance follows. |
+
+Detailed inspection #324 landed at `b5fba6d625e75401022e2c5bbff479a0d7f5fc72` with the same tree as signed candidate `d1d7475630a1ce8c780917f96b2be4d370fe6c44`. Six local/database gates passed. Browser startup first exceeded the deadline on macOS, then failed to start an FSEvent stream. The unchanged Linux ARM64 suite passed with disposable PostgreSQL. Fresh replay against reviewed Castles consumer `efdb98cf8a20abd1cfb6e5565ba675d91a28e175` passed 40 compatibility cases, 81 recording-provider combinations, three controls and 16 refusal regressions. The Castles #2 steward owns acceptance and the pin decision. [Linux qualification](https://github.com/OpenCoven/coven-agents/issues/322#issuecomment-7240826140) · [Landed-pair replay and steward request](https://github.com/OpenCoven/coven-castles/issues/2#issuecomment-7256058736)
+
+Castles repaired conflicting, missing and mistyped legacy readings in detailed mode. A separate agent reviewed the repair and reproduced the results from a fresh checkout. [Consumer re-review](https://github.com/OpenCoven/coven-castles/pull/21#pullrequestreview-6102875762)
+
+Issue #300 is currently closed, but its retained checkpoint still says the installed version is unverified. Preserve that limitation: a configured package pin is not an observed binary. The lifecycle owner must supply a trusted exact-bound read-only observation or an explicit acceptance of the limitation, and the Castles owner must qualify its manifest comparison. This reconciliation neither reopens the issue nor treats closure as installed-version proof. Generation-3 provisioning and authenticated CLI execution remain separately gated under #262; #323's platform decision and all live subscriber/billing gates remain unresolved. Release remains NO-GO.
+
+
 ## Delivery requalification — 2026-11-23
 
-The following source slices were reproduced during backlog delivery. No row changes issue acceptance, a Castles accepted revision, deployment state or release approval. #320 landed at `6d7f257d2793f1091877678e0e2e7c5daecadb30` and #299 closed after the acceptance replay below; #327, #330 and #324 remain unmerged. Refresh their heads and main before promotion. Historical passing receipts below retain their original commit and environment scope.
+This dated section records the earlier 2026-11-23 state; the landed correction above supersedes its next actions. The following source slices were reproduced during backlog delivery. No row changes issue acceptance, a Castles accepted revision, deployment state or release approval. #320 landed at `6d7f257d2793f1091877678e0e2e7c5daecadb30` and #299 closed after the acceptance replay below; #327, #330 and #324 remain unmerged. Refresh their heads and main before promotion. Historical passing receipts below retain their original commit and environment scope.
 
 | Candidate | Reproduced evidence | Remaining gate |
 | --- | --- | --- |
