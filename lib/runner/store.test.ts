@@ -1145,126 +1145,126 @@ test("new restricted runs persist the exact execution permission", async () => {
     task: inserted.task,
   });
 
-  test("team child runs persist exact step linkage and immutable broker policy", async () => {
-    const teamStepId = "10000000-0000-4000-8000-000000000001";
-    const brokerPolicy = {
-      actorUserId: "9c858901-8a57-4791-81fe-4c455b099bc9",
-      allowedCapabilities: ["github.issues.read" as const],
-      approvedCapabilities: [],
-      authVersion: 8,
-      connectionGeneration: 3,
-      declaredCapabilities: ["github.issues.read" as const],
-      maxCallCount: 32,
-      repositories: [
-        {
-          accountId: "123",
-          accountLogin: "OpenCoven",
-          accountType: "Organization" as const,
-          appContentsPermission: "write" as const,
-          appIssuesPermission: "write" as const,
-          appOrganizationProjectsPermission: "write" as const,
-          appPullRequestsPermission: "write" as const,
-          connectionId: "10000000-0000-4000-8000-000000000002",
-          githubUserId: "112233",
-          githubUserLogin: "BunsDev",
-          installationId: "456",
-          repository: "opencoven/coven-agents",
-          repositoryId: "789",
-          repositoryName: "coven-agents",
-          repositoryNodeId: "R_kgDOExample",
-          repositoryOwner: "OpenCoven",
-          tenant: principal.tenant,
-          userPermissionCeiling: "write" as const,
-          userPermissionCurrent: "write" as const,
-          userProjectAuthorityAuthVersion: null,
-          userProjectAuthorityConnectionGeneration: null,
-          userProjectAuthorityExpiresAt: null,
-          userProjectAuthorityIssuedAt: null,
-          userProjectIds: [],
-          userProjectManagementCeiling: false,
-          userProjectManagementCurrent: false,
-        },
-      ],
-      teamRunId: "10000000-0000-4000-8000-000000000003",
-      teamStepId,
-      tenant: principal.tenant,
-      version: 1 as const,
-    };
-    const inserted = run({
-      authVersion: 8,
-      executionPermission: "github_only",
-      githubBrokerPolicy: brokerPolicy,
-      teamStepId,
-    });
-    const accepted = {
-      createdAt: inserted.createdAt,
-      event: {},
-      eventId: 1,
-      runId: inserted.id,
-    };
-    const creation = scripted(
-      [agent({ id: inserted.agentId, sandboxLifecycle: "ready" })],
-      [],
-      [],
-      [inserted],
-      [accepted],
-      [{ ...inserted, logCursor: 1, version: inserted.version + 1 }]
-    );
-
-    const result = await creation.store.startRun(principal, {
-      agentId: inserted.agentId,
-      authVersion: 8,
-      executionPermission: "github_only",
-      githubBrokerPolicy: brokerPolicy,
-      id: inserted.id,
-      operationId: inserted.operationId,
-      requestHash: inserted.requestHash,
-      task: inserted.task,
-      teamStepId,
-    });
-
-    assert.equal(result.kind, "created");
-    const insert = creation.statements.find(
-      (statement) => statement.name === "insert-run"
-    );
-    assert.equal(insert?.args.teamStepId, teamStepId);
-    assert.deepEqual(insert?.args.githubBrokerPolicy, brokerPolicy);
-    assert.match(
-      queryText(insert as RunnerStoreStatement),
-      /"teamStepId"[\s\S]*"githubBrokerPolicy"/u
-    );
-
-    const changedPolicy = {
-      ...brokerPolicy,
-      connectionGeneration: 4,
-    };
-    const duplicate = scripted(
-      [agent({ id: inserted.agentId, sandboxLifecycle: "ready" })],
-      [inserted]
-    );
-    assert.equal(
-      (
-        await duplicate.store.startRun(principal, {
-          agentId: inserted.agentId,
-          authVersion: 8,
-          executionPermission: "github_only",
-          githubBrokerPolicy: changedPolicy,
-          id: inserted.id,
-          operationId: inserted.operationId,
-          requestHash: inserted.requestHash,
-          task: inserted.task,
-          teamStepId,
-        })
-      ).kind,
-      "conflict"
-    );
-  });
-
   assert.equal(result.kind, "created");
   assert.equal(
     creation.statements.find((statement) => statement.name === "insert-run")
       ?.args.executionPermission,
     "workspace_read"
+  );
+});
+
+test("team child runs persist exact step linkage and immutable broker policy", async () => {
+  const teamStepId = "10000000-0000-4000-8000-000000000001";
+  const brokerPolicy = {
+    actorUserId: "9c858901-8a57-4791-81fe-4c455b099bc9",
+    allowedCapabilities: ["github.issues.read" as const],
+    approvedCapabilities: [],
+    authVersion: 8,
+    connectionGeneration: 3,
+    declaredCapabilities: ["github.issues.read" as const],
+    maxCallCount: 32,
+    repositories: [
+      {
+        accountId: "123",
+        accountLogin: "OpenCoven",
+        accountType: "Organization" as const,
+        appContentsPermission: "write" as const,
+        appIssuesPermission: "write" as const,
+        appOrganizationProjectsPermission: "write" as const,
+        appPullRequestsPermission: "write" as const,
+        connectionId: "10000000-0000-4000-8000-000000000002",
+        githubUserId: "112233",
+        githubUserLogin: "BunsDev",
+        installationId: "456",
+        repository: "opencoven/coven-agents",
+        repositoryId: "789",
+        repositoryName: "coven-agents",
+        repositoryNodeId: "R_kgDOExample",
+        repositoryOwner: "OpenCoven",
+        tenant: principal.tenant,
+        userPermissionCeiling: "write" as const,
+        userPermissionCurrent: "write" as const,
+        userProjectAuthorityAuthVersion: null,
+        userProjectAuthorityConnectionGeneration: null,
+        userProjectAuthorityExpiresAt: null,
+        userProjectAuthorityIssuedAt: null,
+        userProjectIds: [],
+        userProjectManagementCeiling: false,
+        userProjectManagementCurrent: false,
+      },
+    ],
+    teamRunId: "10000000-0000-4000-8000-000000000003",
+    teamStepId,
+    tenant: principal.tenant,
+    version: 1 as const,
+  };
+  const inserted = run({
+    authVersion: 8,
+    executionPermission: "github_only",
+    githubBrokerPolicy: brokerPolicy,
+    teamStepId,
+  });
+  const accepted = {
+    createdAt: inserted.createdAt,
+    event: {},
+    eventId: 1,
+    runId: inserted.id,
+  };
+  const creation = scripted(
+    [agent({ id: inserted.agentId, sandboxLifecycle: "ready" })],
+    [],
+    [],
+    [inserted],
+    [accepted],
+    [{ ...inserted, logCursor: 1, version: inserted.version + 1 }]
+  );
+
+  const result = await creation.store.startRun(principal, {
+    agentId: inserted.agentId,
+    authVersion: 8,
+    executionPermission: "github_only",
+    githubBrokerPolicy: brokerPolicy,
+    id: inserted.id,
+    operationId: inserted.operationId,
+    requestHash: inserted.requestHash,
+    task: inserted.task,
+    teamStepId,
+  });
+
+  assert.equal(result.kind, "created");
+  const insert = creation.statements.find(
+    (statement) => statement.name === "insert-run"
+  );
+  assert.equal(insert?.args.teamStepId, teamStepId);
+  assert.deepEqual(insert?.args.githubBrokerPolicy, brokerPolicy);
+  assert.match(
+    queryText(insert as RunnerStoreStatement),
+    /"teamStepId"[\s\S]*"githubBrokerPolicy"/u
+  );
+
+  const changedPolicy = {
+    ...brokerPolicy,
+    connectionGeneration: 4,
+  };
+  const duplicate = scripted(
+    [agent({ id: inserted.agentId, sandboxLifecycle: "ready" })],
+    [inserted]
+  );
+  assert.equal(
+    (
+      await duplicate.store.startRun(principal, {
+        agentId: inserted.agentId,
+        authVersion: 8,
+        executionPermission: "github_only",
+        githubBrokerPolicy: changedPolicy,
+        id: inserted.id,
+        operationId: inserted.operationId,
+        requestHash: inserted.requestHash,
+        task: inserted.task,
+        teamStepId,
+      })
+    ).kind,
+    "conflict"
   );
 });
 
@@ -5507,4 +5507,53 @@ test("a half-written binding row never reads as an unbound run", async () => {
       )
     )
   );
+});
+
+test("locked owner policy refuses an unrestricted sandbox before admission", async () => {
+  const current = run({ executionPermission: "workspace_read" });
+  const { statements, store } = scripted(
+    [
+      agent({
+        id: current.agentId,
+        ownerWorkspaceRead: true,
+        sandboxLifecycle: "ready",
+        sandboxTrust: "unrestricted",
+      }),
+    ],
+    []
+  );
+
+  const result = await store.startRun(principal, {
+    agentId: current.agentId,
+    authVersion: 9,
+    id: current.id,
+    operationId: current.operationId,
+    requestHash: current.requestHash,
+    task: current.task,
+    useOwnerExecutionPolicy: true,
+  });
+
+  assert.deepEqual(result, { kind: "sandbox_trust_conflict" });
+  assert.deepEqual(
+    statements.map((statement) => statement.name),
+    ["lock-agent-for-run-start", "get-operation-run-before-admission"]
+  );
+});
+
+test("owner operation replay conflicts after the locked policy changes", async () => {
+  const existing = run({ executionPermission: "unrestricted" });
+  const { store } = scripted(
+    [agent({ id: existing.agentId, ownerWorkspaceRead: true })],
+    [existing]
+  );
+  const result = await store.startRun(principal, {
+    agentId: existing.agentId,
+    authVersion: 9,
+    id: existing.id,
+    operationId: existing.operationId,
+    requestHash: existing.requestHash,
+    task: existing.task,
+    useOwnerExecutionPolicy: true,
+  });
+  assert.equal(result.kind, "conflict");
 });

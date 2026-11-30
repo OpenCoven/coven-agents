@@ -131,6 +131,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/sanitize-html": "2.16.2",
     "babel-plugin-react-compiler": "^1.0.0",
+    "copilot-snapshot": "npm:@github/copilot@1.0.80",
     "drizzle-kit": "^0.31.11",
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
@@ -152,6 +153,7 @@
       "brace-expansion": ">=5.0.9",
       "dompurify": "^3.4.17",
       "esbuild": ">=0.25.0",
+      "katex@<0.18.2": "0.18.10",
       "kysely": ">=0.28.17",
       "linkify-it": "^5.0.2",
       "lodash-es": "^4.18.0",
@@ -164,7 +166,8 @@
       "prosemirror-transform": "1.12.5",
       "sharp": ">=0.35.0",
       "undici": ">=5.29.0",
-      "uuid": ">=11.1.1"
+      "uuid": ">=11.1.1",
+      "zod@4.1.11": "4.6.7"
     }
   }
 }
