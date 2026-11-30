@@ -38,6 +38,7 @@ test("the runner SDK reads from the configured endpoint and enforces the attempt
       DAYTONA_API_URL: endpoint,
       DAYTONA_REQUEST_TIMEOUT_MS: "30000",
       DAYTONA_SNAPSHOT: "coven-agents-copilot-3",
+      NODE_ENV: "test",
     },
     factory(configuration) {
       assert.equal(configuration.apiUrl, endpoint);
