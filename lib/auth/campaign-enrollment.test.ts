@@ -189,7 +189,8 @@ test("a failing GitHub call or database never breaks the sign-in", async () => {
 
 test("the shared invite window includes its opening instant and excludes its deadline", async () => {
   const end = NOW.getTime() + 86_400_000;
-  const policy = { ...POLICY, grantDays: 1, pilotEndsAtMs: end };
+  // The ordinary campaign grant term must never extend the pilot opening.
+  const policy = { ...POLICY, pilotEndsAtMs: end };
   await Promise.all(
     [NOW.getTime() - 1, NOW.getTime(), end - 1, end].map(async (instant) => {
       const deps = dependencies();

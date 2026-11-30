@@ -72,7 +72,7 @@ export async function enrollInCampaignIfEligible(
   }
   if (input.policy.pilotEndsAtMs !== undefined) {
     const endsAt = input.policy.pilotEndsAtMs;
-    const startsAt = endsAt - input.policy.grantDays * 86_400_000;
+    const startsAt = endsAt - 86_400_000;
     if (input.now.getTime() < startsAt || input.now.getTime() >= endsAt) {
       return { kind: "disabled" };
     }
