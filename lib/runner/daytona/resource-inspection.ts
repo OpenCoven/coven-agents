@@ -22,7 +22,7 @@ import {
 } from "./sandbox";
 
 /** Must equal the pinned `@daytona/sdk` dependency; a test enforces it. */
-export const DAYTONA_SDK_VERSION = "0.231.1";
+export const DAYTONA_SDK_VERSION = "0.234.3";
 /** Kept local so inspection does not load the dispatch executor module. */
 export const DAYTONA_INSPECTION_ADAPTER_VERSION = "daytona-adapter-v1";
 
@@ -307,6 +307,23 @@ export async function inspectDaytonaSandbox(
   let observation: SandboxInspectionObserved;
   try {
     observation = observed(sandbox, agent, configuration);
+    if (expected.includeProviderMetadata) {
+      observation.providerMetadata = {
+        autoDestroyAtConfigured:
+          sandbox.autoDestroyAt === undefined
+            ? null
+            : observation.autoDestroyAtConfigured,
+        linkedSandbox:
+          sandbox.linkedSandboxId === undefined
+            ? null
+            : observation.linkedSandbox,
+        // Daytona SDK 0.234.3 exposes neither value on its exact-ID Sandbox.
+        platform: { architecture: null, os: null },
+        volumes: Array.isArray(sandbox.volumes) ? observation.volumes : null,
+        warmPool:
+          sandbox.warmPoolId === undefined ? null : observation.warmPool,
+      };
+    }
   } catch (error) {
     if (error instanceof MalformedProviderMetadata) {
       return unavailable("provider");
