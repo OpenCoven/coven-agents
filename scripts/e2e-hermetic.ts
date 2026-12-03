@@ -316,6 +316,7 @@ export function hermeticEnvironment(
     RUNNER_LIVE_TAIL_MS: "",
     RUNNER_LIVE_VIEW: "",
     RUNNER_MANUAL_RECONCILE_SECRET: "test-hermetic-manual",
+    WORKOS_AUTH_ENABLED: "0",
   };
 }
 

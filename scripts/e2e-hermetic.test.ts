@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
 import test from "node:test";
 import { HARNESS_SPECS } from "@opencoven/harness";
+import { readWorkOSConfiguration } from "../lib/auth/workos-config";
 import { HERMETIC_TENANTS, HERMETIC_USERS } from "../tests/e2e/hermetic-db";
 import {
   allocateHermeticPort,
@@ -88,6 +89,9 @@ test("hermetic runner environment explicitly blanks external configuration", asy
   assert.equal(environment.REDIS_URL, "");
   assert.equal(environment.AUTH_GITHUB_ID, "");
   assert.equal(environment.AUTH_GITHUB_SECRET, "");
+  assert.equal(readWorkOSConfiguration(environment), null);
+  assert.equal(environment.WORKOS_CLIENT_ID, "");
+  assert.equal(environment.WORKOS_API_KEY, "");
   assert.equal(environment.STRIPE_SECRET_KEY, "");
   assert.equal(environment.STRIPE_WEBHOOK_SECRET, "");
   assert.equal(environment.BLOB_READ_WRITE_TOKEN, "");
