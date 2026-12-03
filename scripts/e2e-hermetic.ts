@@ -30,9 +30,6 @@ const EXAMPLE_ENVIRONMENT_VARIABLES = [
   "AUTH_GITHUB_ID",
   "AUTH_GITHUB_SECRET",
   "AUTH_SECRET",
-  "WORKOS_AUTH_ENABLED",
-  "WORKOS_CLIENT_ID",
-  "WORKOS_API_KEY",
   "AUTH_URL",
   "ABUSE_CONTROL",
   "ABUSE_KEY_SECRET",
@@ -319,6 +316,7 @@ export function hermeticEnvironment(
     RUNNER_LIVE_TAIL_MS: "",
     RUNNER_LIVE_VIEW: "",
     RUNNER_MANUAL_RECONCILE_SECRET: "test-hermetic-manual",
+    WORKOS_AUTH_ENABLED: "0",
   };
 }
 
