@@ -61,6 +61,10 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - version-update:semver-major
+      # SDK 2.x rejects the runner's custom endpoint and changes its timeout contract.
+      - dependency-name: "@daytona/sdk"
+        update-types:
+          - version-update:semver-major
     commit-message:
       prefix: "chore(deps)"
 
