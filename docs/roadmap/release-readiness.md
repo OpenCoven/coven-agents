@@ -14,6 +14,29 @@ Keep the release audience undecided and enrollment/new sales closed until the ma
 
 The accepted generation-2 snapshot receipt remains tied to its original source/profile. Landed CLI source introduces a generation-3 image recipe, not an installed or provisioned image. Before any separately authorized rollout, pin the selected snapshot, observed binaries, SDK, egress and resource profile. Copilot's restricted path and Codex/Claude's unrestricted-only path require distinct claims. Issue #300 is currently closed, but its retained checkpoint still leaves the installed-version requirement unresolved. Preserve that gap until an authorized read-only result observes installed version and refuses mismatch, or the lifecycle owner explicitly accepts the limitation; source registry pins and local help output cannot satisfy it.
 
+## Daytona containment qualification
+
+[#262](https://github.com/OpenCoven/coven-agents/issues/262) requires a release-equivalent receipt for the selected generation-3 snapshot. The [generation-2 production resource receipt](https://github.com/OpenCoven/coven-agents/issues/262#issuecomment-5600194340) and [detached-process finding](https://github.com/OpenCoven/coven-agents/issues/262#issuecomment-5675145561) establish the historical profile and why session deletion does not authorize reuse. The [protected staging sign-in rehearsal](https://github.com/OpenCoven/coven-agents/issues/51#issuecomment-7383967584) exercised an older signed revision with zero runner or provider spend. It established sign-in and closed-beta refusal for that deployment.
+
+1. BunsDev records the approved exact candidate, protected staging deployment and configuration, release and Daytona operators, UTC window, spending ceiling and enforcement. Select a disposable owned sandbox pool with approved staging credentials and egress. Verify the immutable snapshot name and provisioning provenance, the observed 2 CPU, 4 GiB memory, 10 GiB disk and target `us`, the runner SDK and provider/runtime versions where available, and the installed CLI versions. Confirm the target-specific isolation policy before any credential transfer.
+2. Run the focused defensive fixtures and the live Daytona checks below on the same candidate and configuration. Record one sanitized receipt for each row with source SHA, deployment reference, snapshot identifier, resource profile, SDK/provider versions, result, and cleanup and reconciliation disposition. Use exact-attempt, lease and sandbox references internally, with opaque correlations in retained evidence.
+3. Keep the attempt fenced until the exact credential cleanup and provider disposition are proven. If a reset requires retirement, the lifecycle operator must verify replacement readiness, obtain approval for the exact resource and preserve required workspace data before retirement. Confirm absence through the control plane and wait for durable cleanup. A toolbox lookup failure leaves the fence in place. A bound run uses its recorded provider ID. If the predecessor is permanently pinned, use a distinct owned agent for the verified successor so the old agent and run evidence stay intact. Admit the subsequent run with a new operation ID. Never replay a lost run whose preparation or launch may have reached the provider.
+4. Keep [#47](https://github.com/OpenCoven/coven-agents/issues/47) and [#51](https://github.com/OpenCoven/coven-agents/issues/51) pending until they can consume the disposition. Stop the window on an unexpected provider result, a stale fence, an unconfirmed cleanup, or a budget trigger. Keep admissions closed and the affected resource fenced pending operator action.
+
+| #262 acceptance case | Evidence to retain |
+| --- | --- |
+| Normal start and finish | One accepted execution, bounded and redacted output, exact credential cleanup, and the terminal sandbox disposition. |
+| Cancellation before process start | Durable cancellation and zero process launches or remaining credential material. |
+| Cancellation after start | Exact attempt stop and cleanup, or a recorded fence pending approved recovery. |
+| Timeout with descendants | Bounded timeout, durable fence and verified resource retirement or independently verified isolation before any subsequent transfer. |
+| Detached or background process | The historical finding requires a reset boundary. Verify that the successor owns a separate execution boundary before any credential transfer. |
+| Abrupt runner or process failure | Adoption of the exact attempt under a fresh lease, or bounded failed finalization when execution may have occurred and the result is lost. |
+| Ambiguous Daytona create or start | Deterministic create reconciliation, exact ownership and at most one execution. Neither a missing command identifier nor provider absence proves a prior launch did not run. |
+| Cleanup failure | Separate safe failure result and retained fence. Verify refusal of another credential transfer. |
+| Credential-file deletion failure | Retained cleanup obligation until exact absence or verified resource retirement. |
+| Sandbox reset failure | Exact run, lease and generation remain fenced. A stale reset request cannot act on a successor. |
+| Verified safe subsequent run | Approved disposition, exact predecessor cleanup and a distinct subsequent accepted execution with independent credentials on the verified successor. |
+
 ## Automatic no-go rules
 
 Do not promote when:
