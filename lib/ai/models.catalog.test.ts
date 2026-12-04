@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { allowedModelIds, chatModels, modelsByProvider } from "./models";
 
-test("Astra is available as the GPT-6 Astra model", () => {
+test("Astra is available as the GPT-6.2 Astra model", () => {
   const astra = chatModels.find((model) => model.name === "Astra");
 
   assert.ok(astra);
