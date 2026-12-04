@@ -8,7 +8,7 @@ test("Astra is available as the GPT-6 Astra model", () => {
   assert.ok(astra);
   assert.deepEqual(astra, {
     description: "OpenAI's flagship agentic model",
-    id: "openai/gpt-6-astra",
+    id: "openai/gpt-6.2-astra",
     name: "Astra",
     provider: "openai",
     reasoningEffort: "high",
