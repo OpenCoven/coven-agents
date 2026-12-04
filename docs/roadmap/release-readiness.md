@@ -77,6 +77,19 @@ Validate without printing secrets:
 pnpm validate:release
 ```
 
+## Complimentary pilot window
+
+For an approved complimentary pilot, set `BETA_CAMPAIGN_ENABLED=invite-only` and set `BETA_ALLOWLIST` to the verified email addresses of the invited GitHub accounts. Both access and enrollment check the list, and an empty list admits nobody. The `on` setting continues to enroll all eligible GitHub accounts. Missing or malformed campaign limits disable grants.
+
+Set `BETA_CAMPAIGN_GRANT_DAYS=1` and `BETA_CAMPAIGN_ENDS_AT` to the approved common UTC deadline in ISO format with milliseconds. Enrollment opens exactly 24 hours before the common deadline even if the configured grant duration is longer. The dedicated pilot admits at most four new runner starts across tenants and agents in the 24 hours ending at that deadline. The database counts each admission in the run-creation transaction. Duplicate operations replay the existing result. Deleting a run leaves the admission count intact. A new deadline creates a new window and requires a separate operator decision. The execution-minute and per-account limits also apply.
+
+### Operator rehearsal and stop procedure
+
+1. BunsDev and the release operator record the staging revision, the two approved GitHub invitees privately, the UTC interval and the spend authorization under #51 before opening enrollment. On that deployment inspect the effective invite-only configuration. For a synthetic rehearsal use `one@example.invalid,two@example.invalid`, `BETA_CAMPAIGN_MAX_ACCOUNTS=2` and a deadline such as `2030-01-02T12:00:00.000Z`. The first eligible instant is January 1 at 12:00 UTC and the deadline itself is excluded. Set and verify the approved positive values for `BETA_CAMPAIGN_MIN_ACCOUNT_AGE_DAYS`, `BETA_CAMPAIGN_MINUTES` and `BETA_CAMPAIGN_RUN_MINUTES`. Record the separate monetary ceiling, its enforcement mechanism, and the operator authorized to stop spending. The four-start ledger limits admissions and does not measure provider charges. Confirm Checkout stays disabled.
+2. Through the two signed-in owner sessions, check the displayed allowance before and after a bounded run and record the reservation and terminal settlement. Submit concurrent distinct operations across the tenants at the shared ceiling, replay an accepted operation, then delete a completed run and try another start. Compare the responses with the read-only `PilotAdmissionWindow.admitted` count for the configured `endsAt`. Migration `0052_pilot_admission_window` bounds that count at four. Retain only aggregate counts and sanitized references.
+3. The release operator can stop new work by closing access to the pilot accounts. Keep the gate enabled with `BETA_MODE=on`, remove the pilot identities from the effective allowlist and disable campaign enrollment on the replacement deployment. Verify the gate on the serving revision. Use `pnpm account revoke-sessions <email>` to invalidate existing sessions. Use the [administrative override procedure](../product/subscription-billing-policy.md#administrative-overrides) where a subscription override also needs revocation. Verify a fresh sign-in still lacks pilot access and a previously queued operation is refused before dispatch. Session invalidation alone permits a new sign-in.
+4. For work already running, reconcile the exact attempt to its bounded terminal state or use its authorized cancellation path. Verify settlement or release once and check for outstanding reservations before signing off. The release operator owns rollback. Preserve the admission ledger through rollback and use a schema-compatible release that keeps access closed. Record the stop time, serving revision, outstanding runs and settlement outcome under #51.
+
 ## Database migration
 
 1. Review generated SQL and forward/backward application compatibility.
@@ -209,11 +222,11 @@ Git-triggered Vercel deployments remain intentionally disabled by the deny-only 
 
 The open beta campaign grants bounded run minutes to any account that signs in with GitHub. It is an entitlement source distinct from a subscription: a participant is a real account with a real tenant whose minutes come from a grant rather than from Stripe, so `subscribedUntil` is never written and reconciliation never sees a subscription date with no subscription behind it.
 
-Six variables govern it. `BETA_CAMPAIGN_ENABLED` must be exactly `on`; any other value, and any missing or malformed number, disables the whole campaign rather than substituting a default.
+The table below describes broad campaign enrollment. The bounded pilot uses the separate invite-only configuration and stop procedure above. Missing or malformed numeric limits disable grants.
 
 | Variable | Bound |
 | --- | --- |
-| `BETA_CAMPAIGN_ENABLED` | whether the campaign admits anyone at all |
+| `BETA_CAMPAIGN_ENABLED` | `on` enables broad enrollment; `invite-only` selects the bounded pilot |
 | `BETA_CAMPAIGN_MINUTES` | total run time one account may ever spend |
 | `BETA_CAMPAIGN_RUN_MINUTES` | reservation and duration bound for one campaign run; must not exceed `BETA_CAMPAIGN_MINUTES` |
 | `BETA_CAMPAIGN_MAX_ACCOUNTS` | how many accounts may ever enroll |

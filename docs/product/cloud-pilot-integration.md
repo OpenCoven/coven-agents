@@ -27,6 +27,10 @@ memory database, or approval service alongside their canonical owners.
 | Public transport and bounded client contracts | SDK and Cave |
 | Delegation, observation, cancellation, and recovery interaction | Chat |
 
+## Complimentary web admission
+
+The release operator verifies the two invited GitHub accounts, common UTC deadline, shared four-start ceiling, per-account allowance, revocation and rollback on the approved staging build. Follow the [complimentary pilot window](../roadmap/release-readiness.md#complimentary-pilot-window) and record the receipt under #49 and #51 before enrollment. Native delegation retains the separate acceptance gates below.
+
 ## Source capability and remaining gates
 
 This is a source-level gap register, not a claim of deployed parity.
