@@ -26,6 +26,7 @@ import {
 } from "./process";
 import {
   classifyDaytonaProviderError,
+  DaytonaSandboxBindingRefusedError,
   type DaytonaSandboxLifecycleDependencies,
   type DaytonaSandboxService,
 } from "./sandbox";
@@ -55,11 +56,18 @@ export function daytonaReconciliationProvider(
 ): RunnerReconciliationProvider {
   return {
     resolveExecutionContext: async (run) => {
+      const boundId = run.sandboxBinding?.expectedSandboxId;
       try {
+        const sandbox = await dependencies.daytona.get(
+          boundId ?? daytonaSandboxName(run.tenant, run.agentId)
+        );
+        // A bound attempt can execute in a sandbox with a different name.
+        // A name match returned by the provider cannot stand in for its ID.
+        if (boundId && sandbox.id !== boundId) {
+          throw new DaytonaSandboxBindingRefusedError("returned_id_mismatch");
+        }
         return runnerReconciliationContext(
-          (await dependencies.daytona.get(
-            daytonaSandboxName(run.tenant, run.agentId)
-          )) as unknown as DaytonaProcessSandbox
+          sandbox as unknown as DaytonaProcessSandbox
         );
       } catch (error) {
         if (classifyDaytonaProviderError(error) === "not_found") {

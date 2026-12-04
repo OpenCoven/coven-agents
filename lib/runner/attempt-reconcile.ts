@@ -149,7 +149,6 @@ type ReconciliationStore = Pick<
   | "finalizeRun"
   | "markDispatchRunningForDispatch"
   | "readAttemptRedaction"
-  | "requeueAfterDaytonaAttemptCleanup"
   | "requeueExpiredDispatch"
   | "releaseTerminalDaytonaAttempt"
   | "renewDispatchLease"
@@ -594,6 +593,38 @@ async function finalizeRecoveredCancellation(
   };
 }
 
+/**
+ * A missing sandbox or command ID cannot prove the attempt never ran.
+ * Keep existing sanitized evidence and let terminal cleanup retire the
+ * attempt and its resources under a new exact lease.
+ */
+async function finalizeLostAttempt(
+  run: RunnerRunRecord,
+  authority: RunnerDispatchAuthority,
+  dependencies: ReconcileAndDispatchDependencies,
+  clock: () => Date
+): Promise<RecoveryResult> {
+  const finalized = await dependencies.store.finalizeRun(
+    dependencies.operator,
+    {
+      commandEvidence: run.commandEvidence,
+      completedAt: clock(),
+      error: {
+        code: "process_failed",
+        message: "The runner could not recover the execution result.",
+        retryable: false,
+      },
+      expectedVersion: authority.expectedVersion,
+      fileEvidence: run.fileEvidence,
+      leaseToken: authority.leaseToken,
+      output: run.output,
+      runId: run.id,
+      status: "failed",
+    }
+  );
+  return { kind: finalized.kind === "finalized" ? "terminalized" : "deferred" };
+}
+
 async function reconcileAttachedProcess(
   run: RunnerRunRecord,
   dependencies: ReconcileAndDispatchDependencies,
@@ -672,19 +703,14 @@ async function reconcileAttachedProcess(
     );
   }
   if (!context) {
-    if (!(await retireAttemptRedaction(adopted.authority, dependencies))) {
-      return { adopted: true, kind: "deferred" };
-    }
-    if (!(await rollbackCredentialResources(adopted.run, dependencies))) {
-      return { adopted: true, kind: "deferred" };
-    }
-    const requeued = await dependencies.store.requeueAfterDaytonaAttemptCleanup(
-      dependencies.operator,
-      adopted.authority
-    );
     return {
+      ...(await finalizeLostAttempt(
+        adopted.run,
+        adopted.authority,
+        dependencies,
+        clock
+      )),
       adopted: true,
-      kind: requeued.kind === "requeued" ? "requeued" : "deferred",
     };
   }
 
@@ -1014,25 +1040,27 @@ async function recoverExpiredDispatch(
       return { kind: "deferred" };
     }
   }
+  const clock = dependencies.clock ?? (() => new Date());
+  if (!claimed.run.cancellationRequestedAt) {
+    return await finalizeLostAttempt(
+      claimed.run,
+      claimed.authority,
+      dependencies,
+      clock
+    );
+  }
   if (!(await retireAttemptRedaction(claimed.authority, dependencies))) {
     return { kind: "deferred" };
   }
   if (!(await rollbackCredentialResources(claimed.run, dependencies))) {
     return { kind: "deferred" };
   }
-  if (claimed.run.cancellationRequestedAt) {
-    return await finalizeRecoveredCancellation(
-      claimed.run,
-      claimed.authority,
-      dependencies,
-      dependencies.clock ?? (() => new Date())
-    );
-  }
-  const requeued = await dependencies.store.requeueAfterDaytonaAttemptCleanup(
-    dependencies.operator,
-    claimed.authority
+  return await finalizeRecoveredCancellation(
+    claimed.run,
+    claimed.authority,
+    dependencies,
+    clock
   );
-  return { kind: requeued.kind === "requeued" ? "requeued" : "deferred" };
 }
 
 async function recoverTerminalAttempt(

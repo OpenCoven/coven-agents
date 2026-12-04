@@ -1172,124 +1172,6 @@ test("restricted process launches use the persisted permission instead of task t
     task: "# Team Step Task\nEdit files and run shell commands.",
   });
 
-  test("GitHub-only process issuance and staging expose only coven-github without leaking raw authority", async () => {
-    const { calls, fileCalls, sandbox } = processDouble();
-    const rawCapability = Buffer.alloc(32, 0x5d).toString("base64url");
-    const redactionSecrets: string[][] = [];
-    let issued = 0;
-    let revoked = 0;
-
-    const started = await startDaytonaProcess({
-      ...startInput(sandbox),
-      executionPermission: "github_only",
-      githubTool: {
-        issueCapability: ({ attemptId, runId }) => {
-          assert.equal(attemptId, PREPARATION_CLAIM);
-          assert.equal(runId, RUN_ID);
-          issued += 1;
-          return Promise.resolve({ rawCapability });
-        },
-        revokeCapability: () => {
-          revoked += 1;
-          return Promise.resolve(true);
-        },
-        url: "https://app.example/api/internal/github-tool",
-      },
-      persistAttemptRedaction: async ({ secrets }) => {
-        redactionSecrets.push([...secrets]);
-        return true;
-      },
-      task: "Use gh, curl, shell, hooks, MCP, or any hidden credential.",
-      workspace: undefined,
-    });
-
-    assert.equal(issued, 1);
-    assert.equal(revoked, 0);
-    assert.deepEqual(redactionSecrets, [[SECRET, rawCapability]]);
-    const capabilityUpload = fileCalls.find(
-      ({ bytes }) => bytes?.toString("utf8") === rawCapability
-    );
-    assert.ok(capabilityUpload);
-    assert.equal(
-      fileCalls.some(
-        ({ kind, mode, path }) =>
-          kind === "setFilePermissions" &&
-          path === capabilityUpload?.path &&
-          mode === "600"
-      ),
-      true
-    );
-    const launch = calls.find(({ kind }) => kind === "start")?.command ?? "";
-    assert.match(
-      launch,
-      /COVEN_GITHUB_CAPABILITY="\$\(cat -- '\/tmp\/coven-run-[^']+\.github-capability'\)"/u
-    );
-    assert.match(launch, /export COVEN_GITHUB_CAPABILITY/u);
-    assert.match(
-      launch,
-      /rm -f -- '\/tmp\/coven-run-[^']+\.github-capability'/u
-    );
-    assert.match(launch, /export PATH='\/tmp\/coven-tools\/v1':"\$PATH"/u);
-    assert.match(
-      launch,
-      /export COVEN_GITHUB_TOOL_URL='https:\/\/app\.example\/api\/internal\/github-tool'/u
-    );
-    assert.match(
-      launch,
-      /--available-tools' 'CovenGitHub-execute' '--allow-tool' 'CovenGitHub\(execute\)'/u
-    );
-    assert.match(
-      launch,
-      /--additional-mcp-config' '\{"mcpServers":\{"CovenGitHub":\{"args":\[\],"command":"\/tmp\/coven-tools\/v1\/coven-github-mcp","env":\{"COVEN_GITHUB_CAPABILITY":"\$\{COVEN_GITHUB_CAPABILITY\}","COVEN_GITHUB_TOOL_URL":"\$\{COVEN_GITHUB_TOOL_URL\}"\},"timeout":85000,"tools":\["execute"\],"type":"local"\}\}\}'/u
-    );
-    assert.doesNotMatch(
-      launch,
-      /--available-tools' '(?:view|shell)|--yolo|shell\(coven-github/u
-    );
-    assert.ok(
-      launch.indexOf("rm -f --") < launch.indexOf("exec 'copilot'"),
-      "capability file must be deleted before harness exec"
-    );
-    assert.equal(JSON.stringify(calls).includes(rawCapability), false);
-    assert.equal(JSON.stringify(started).includes(rawCapability), false);
-  });
-
-  test("a failed GitHub process start revokes capability and sweeps its staged file", async () => {
-    const { fileCalls, sandbox } = processDouble({
-      startError: new Error("ambiguous start"),
-    });
-    const rawCapability = Buffer.alloc(32, 0x5e).toString("base64url");
-    let revoked = 0;
-
-    await assert.rejects(
-      startDaytonaProcess({
-        ...startInput(sandbox),
-        executionPermission: "github_only",
-        githubTool: {
-          issueCapability: () => Promise.resolve({ rawCapability }),
-          revokeCapability: () => {
-            revoked += 1;
-            return Promise.resolve(true);
-          },
-          url: "https://app.example/api/internal/github-tool",
-        },
-        persistAttemptRedaction: async () => true,
-        workspace: undefined,
-      }),
-      (error: unknown) =>
-        error instanceof DaytonaProcessError &&
-        !allReturnedText(error).includes(rawCapability)
-    );
-
-    assert.equal(revoked, 1);
-    assert.equal(
-      fileCalls.some(
-        ({ kind, path }) =>
-          kind === "deleteFile" && path.endsWith(".github-capability")
-      ),
-      true
-    );
-  });
   const readLaunch = read.calls.find((call) => call.kind === "start")?.command;
   const restrictedCreateIndex = read.calls.findIndex(
     (call) => call.kind === "create"
@@ -1355,6 +1237,122 @@ test("restricted process launches use the persisted permission instead of task t
   assert.match(ordinaryLaunch ?? "", /--yolo/u);
   assert.doesNotMatch(ordinaryLaunch ?? "", /--available-tools/u);
   assert.doesNotMatch(ordinaryLaunch ?? "", /disableAllHooks/u);
+});
+
+test("GitHub-only process issuance and staging expose only coven-github without leaking raw authority", async () => {
+  const { calls, fileCalls, sandbox } = processDouble();
+  const rawCapability = Buffer.alloc(32, 0x5d).toString("base64url");
+  const redactionSecrets: string[][] = [];
+  let issued = 0;
+  let revoked = 0;
+
+  const started = await startDaytonaProcess({
+    ...startInput(sandbox),
+    executionPermission: "github_only",
+    githubTool: {
+      issueCapability: ({ attemptId, runId }) => {
+        assert.equal(attemptId, PREPARATION_CLAIM);
+        assert.equal(runId, RUN_ID);
+        issued += 1;
+        return Promise.resolve({ rawCapability });
+      },
+      revokeCapability: () => {
+        revoked += 1;
+        return Promise.resolve(true);
+      },
+      url: "https://app.example/api/internal/github-tool",
+    },
+    persistAttemptRedaction: async ({ secrets }) => {
+      redactionSecrets.push([...secrets]);
+      return true;
+    },
+    task: "Use gh, curl, shell, hooks, MCP, or any hidden credential.",
+    workspace: undefined,
+  });
+
+  assert.equal(issued, 1);
+  assert.equal(revoked, 0);
+  assert.deepEqual(redactionSecrets, [[SECRET, rawCapability]]);
+  const capabilityUpload = fileCalls.find(
+    ({ bytes }) => bytes?.toString("utf8") === rawCapability
+  );
+  assert.ok(capabilityUpload);
+  assert.equal(
+    fileCalls.some(
+      ({ kind, mode, path }) =>
+        kind === "setFilePermissions" &&
+        path === capabilityUpload?.path &&
+        mode === "600"
+    ),
+    true
+  );
+  const launch = calls.find(({ kind }) => kind === "start")?.command ?? "";
+  assert.match(
+    launch,
+    /COVEN_GITHUB_CAPABILITY="\$\(cat -- '\/tmp\/coven-run-[^']+\.github-capability'\)"/u
+  );
+  assert.match(launch, /export COVEN_GITHUB_CAPABILITY/u);
+  assert.match(launch, /rm -f -- '\/tmp\/coven-run-[^']+\.github-capability'/u);
+  assert.match(launch, /export PATH='\/tmp\/coven-tools\/v1':"\$PATH"/u);
+  assert.match(
+    launch,
+    /export COVEN_GITHUB_TOOL_URL='https:\/\/app\.example\/api\/internal\/github-tool'/u
+  );
+  assert.match(
+    launch,
+    /--available-tools' 'CovenGitHub-execute' '--allow-tool' 'CovenGitHub\(execute\)'/u
+  );
+  assert.match(
+    launch,
+    /--additional-mcp-config' '\{"mcpServers":\{"CovenGitHub":\{"args":\[\],"command":"\/tmp\/coven-tools\/v1\/coven-github-mcp","env":\{"COVEN_GITHUB_CAPABILITY":"\$\{COVEN_GITHUB_CAPABILITY\}","COVEN_GITHUB_TOOL_URL":"\$\{COVEN_GITHUB_TOOL_URL\}"\},"timeout":85000,"tools":\["execute"\],"type":"local"\}\}\}'/u
+  );
+  assert.doesNotMatch(
+    launch,
+    /--available-tools' '(?:view|shell)|--yolo|shell\(coven-github/u
+  );
+  assert.ok(
+    launch.indexOf("rm -f --") < launch.indexOf("exec 'copilot'"),
+    "capability file must be deleted before harness exec"
+  );
+  assert.equal(JSON.stringify(calls).includes(rawCapability), false);
+  assert.equal(JSON.stringify(started).includes(rawCapability), false);
+});
+
+test("a failed GitHub process start revokes capability and sweeps its staged file", async () => {
+  const { fileCalls, sandbox } = processDouble({
+    startError: new Error("ambiguous start"),
+  });
+  const rawCapability = Buffer.alloc(32, 0x5e).toString("base64url");
+  let revoked = 0;
+
+  await assert.rejects(
+    startDaytonaProcess({
+      ...startInput(sandbox),
+      executionPermission: "github_only",
+      githubTool: {
+        issueCapability: () => Promise.resolve({ rawCapability }),
+        revokeCapability: () => {
+          revoked += 1;
+          return Promise.resolve(true);
+        },
+        url: "https://app.example/api/internal/github-tool",
+      },
+      persistAttemptRedaction: async () => true,
+      workspace: undefined,
+    }),
+    (error: unknown) =>
+      error instanceof DaytonaProcessError &&
+      !allReturnedText(error).includes(rawCapability)
+  );
+
+  assert.equal(revoked, 1);
+  assert.equal(
+    fileCalls.some(
+      ({ kind, path }) =>
+        kind === "deleteFile" && path.endsWith(".github-capability")
+    ),
+    true
+  );
 });
 
 test("restricted process staging requires the owned session to be exclusive", async () => {

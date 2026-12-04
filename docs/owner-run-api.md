@@ -38,7 +38,7 @@ print(call(f"/api/runs/{run_id}")["run"]["status"])
 
 GET `/api/runs/{runId}/events` with the events scope to stream SSE. Reconnect with the last observed numeric event ID in `Last-Event-ID`. POST to `/api/runs/{runId}/stop` with the stop scope to request cancellation. A stop-only credential receives an empty 202 while cancellation is in progress or an empty 204 after it completes. A credential with both stop and read scope receives the run snapshot. GET `/api/runs/{runId}` with the read scope for terminal state. Inspection uses POST `/api/agents/{agentId}/sandbox/inspection` with its own scope and the expected sandbox ID and generation. Use the same operation ID when retrying the same start. Returning a pre-existing snapshot on replay requires the originating credential and read scope.
 
-To distinguish missing provider metadata from a reported empty attachment or TTL, send `"includeProviderMetadata": true` in the inspection request body. On an observed result, read `observed.providerMetadata`. Its `autoDestroyAtConfigured`, `linkedSandbox` and `warmPool` fields are null when the corresponding Daytona field is omitted, false when explicitly null, and true when a value is configured. Its `volumes` field is null for an unreported list and otherwise contains the reported count, including zero. Malformed metadata still produces provider unavailability. The nested `platform.os` and `platform.architecture` fields are null because Daytona SDK 0.231.1 exposes neither value on the exact-ID Sandbox response. A consumer that infers a platform from its qualified snapshot pin must track that inference separately. Clients that omit the option receive the original v1 response shape.
+To distinguish missing provider metadata from a reported empty attachment or TTL, send `"includeProviderMetadata": true` in the inspection request body. On an observed result, read `observed.providerMetadata`. Its `autoDestroyAtConfigured`, `linkedSandbox` and `warmPool` fields are null when the corresponding Daytona field is omitted, false when explicitly null, and true when a value is configured. Its `volumes` field is null for an unreported list and otherwise contains the reported count, including zero. Malformed metadata still produces provider unavailability. The nested `platform.os` and `platform.architecture` fields are null because Daytona SDK 0.234.3 exposes neither value on the exact-ID Sandbox response. A consumer that infers a platform from its qualified snapshot pin must track that inference separately. Clients that omit the option receive the original v1 response shape.
 
 ## Migrations and rollback
 
@@ -62,7 +62,7 @@ Send the inspection-scoped request to `POST /api/agents/{agentId}/sandbox/inspec
 {"expectedSandboxId":"sandbox-a","expectedGeneration":3,"includeProviderMetadata":true}
 ```
 
-The following synthetic HTTP 200 response illustrates the opt-in contract. Within `observed.providerMetadata`, null means unknown, false means observed absence under the application convention, and zero means an explicitly empty volume list. The producer maps an undefined scalar to unknown and a runtime-null scalar to absence. The landed Castles caller preserves a nested unknown when the legacy value is false or zero. A positive legacy reading must agree with its detailed counterpart. Missing, mistyped or contradictory legacy fields produce `inspection_contract_violation`. Omitting the option preserves the legacy response. Daytona SDK 0.231.1 exposes neither OS nor architecture on this exact-ID read. Castles separately evaluates its pinned snapshot policy.
+The following synthetic HTTP 200 response illustrates the opt-in contract. Within `observed.providerMetadata`, null means unknown, false means observed absence under the application convention, and zero means an explicitly empty volume list. The producer maps an undefined scalar to unknown and a runtime-null scalar to absence. The landed Castles caller preserves a nested unknown when the legacy value is false or zero. A positive legacy reading must agree with its detailed counterpart. Missing, mistyped or contradictory legacy fields produce `inspection_contract_violation`. Omitting the option preserves the legacy response. Daytona SDK 0.234.3 exposes neither OS nor architecture on this exact-ID read. Castles separately evaluates its pinned snapshot policy.
 
 ```json
 {
@@ -122,7 +122,7 @@ The following synthetic HTTP 200 response illustrates the opt-in contract. Withi
       "diskGib": 10,
       "memoryGib": 4
     },
-    "sdkVersion": "0.231.1",
+    "sdkVersion": "0.234.3",
     "snapshotName": "coven-agents-copilot-2",
     "target": "us"
   },
@@ -137,7 +137,7 @@ The following synthetic HTTP 200 response illustrates the opt-in contract. Withi
 }
 ```
 
-HTTP 200 means the inspection returned an observation. For the example above, the landed Castles caller renders `incompatible`. Negotiating detail adds `metadata_missing` for `autoDestroyAtConfigured` and `warmPool`; the explicit `linkedSandbox: false` and `volumes: 0` survive parsing. The human summary includes “platform not reported (policy: linux from the qualified snapshot)”. Explicit unknown satisfies the accepted reporting requirement independently for OS and architecture. [Acceptance decision](https://github.com/OpenCoven/coven-castles/issues/2#issuecomment-7274525353)
+HTTP 200 means the inspection returned an observation. For the example above, the landed Castles caller renders `incompatible`. The landed consumer still expects its qualified SDK pin, so this example reports `sdk_generation_mismatch` for the current producer SDK. Negotiating detail adds `metadata_missing` for `autoDestroyAtConfigured` and `warmPool`. The explicit `linkedSandbox: false` and `volumes: 0` survive parsing. The human summary includes “platform not reported (policy: linux from the qualified snapshot)”. Explicit unknown satisfies the accepted reporting requirement independently for OS and architecture. [Acceptance decision](https://github.com/OpenCoven/coven-castles/issues/2#issuecomment-7274525353)
 
 ## Attempt identity and admission
 

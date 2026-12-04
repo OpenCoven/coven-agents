@@ -276,6 +276,41 @@ reconciliationProviderContract(
   daytonaRecoveryProvider
 );
 
+test("Daytona reconciliation resolves the admitted sandbox by its exact provider ID", async () => {
+  const sandboxId = "fixture-bound-sandbox-id";
+  const boundRun = {
+    ...run,
+    sandboxBinding: { expectedGeneration: 7, expectedSandboxId: sandboxId },
+  };
+  const sandbox = { id: sandboxId };
+  let observed: { id: string } | null = sandbox;
+  const lookups: string[] = [];
+  const provider = daytonaReconciliationProvider({
+    daytona: {
+      create: () => Promise.reject(new Error("must not create")),
+      get: (id) => {
+        lookups.push(id);
+        return id === sandboxId && observed
+          ? Promise.resolve(observed as never)
+          : Promise.reject(new DaytonaNotFoundError("absent"));
+      },
+    },
+  });
+
+  assert.equal(
+    await provider.resolveExecutionContext(boundRun, authority),
+    sandbox
+  );
+  observed = { id: "different-sandbox" };
+  await assert.rejects(provider.resolveExecutionContext(boundRun, authority));
+  observed = null;
+  assert.equal(
+    await provider.resolveExecutionContext(boundRun, authority),
+    null
+  );
+  assert.deepEqual(lookups, [sandboxId, sandboxId, sandboxId]);
+});
+
 test("Daytona reconciliation has no cross-tenant provider inventory input", () => {
   const source = readFileSync(
     new URL("./daytona/reconcile.ts", import.meta.url),

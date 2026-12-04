@@ -18,6 +18,7 @@ import { RUNNER_MID_RUN_ENTITLEMENT_POLICY } from "./entitlement-policy";
 import { encodeRunnerAttemptRedactionSecrets } from "./redaction-secrets";
 import type {
   DispatchFence,
+  FinalizeRunnerRunInput,
   RunnerAgentRecord,
   RunnerDaytonaAttemptId,
   RunnerDispatchAuthority,
@@ -238,7 +239,7 @@ function agent(overrides: Partial<RunnerAgentRecord> = {}): RunnerAgentRecord {
   };
 }
 
-test("reconciliation claims exact expired preparation cleanup before requeue", async () => {
+test("a lost command-free attempt terminalizes under its cleanup fence without replay", async () => {
   const calls: string[] = [];
   const expired = run();
   const authority = {
@@ -281,13 +282,21 @@ test("reconciliation claims exact expired preparation cleanup before requeue", a
           },
         };
       },
-      deleteAttemptRedaction: async () => {
-        calls.push("delete-redaction");
-        return { kind: "deleted" as const };
+      finalizeRun: async (
+        _operator: RunnerOperator,
+        input: FinalizeRunnerRunInput
+      ) => {
+        calls.push("finalize");
+        assert.equal(input.expectedVersion, authority.expectedVersion);
+        assert.equal(input.leaseToken, authority.leaseToken);
+        assert.equal(input.runId, expired.id);
+        assert.equal(input.status, "failed");
+        assert.equal(input.error?.retryable, false);
+        return { kind: "finalized" as const, prunedRunIds: [], run: expired };
       },
       requeueAfterDaytonaAttemptCleanup: async () => {
         calls.push("requeue");
-        return { kind: "requeued" as const, value: expired };
+        return { kind: "not_live" as const };
       },
       requeueExpiredDispatch: async () => {
         calls.push("requeue-unowned");
@@ -304,9 +313,7 @@ test("reconciliation claims exact expired preparation cleanup before requeue", a
     "scan",
     "claim-cleanup",
     "resolve",
-    "delete-redaction",
-    "rollback-credential",
-    "requeue",
+    "finalize",
     "dispatch",
   ]);
   assert.deepEqual(result, {
@@ -316,15 +323,15 @@ test("reconciliation claims exact expired preparation cleanup before requeue", a
     expiredScanned: 1,
     failures: 0,
     logEvents: 0,
-    requeued: 1,
+    requeued: 0,
     sandboxRecovered: 0,
     terminalCleaned: 0,
-    terminalized: 0,
+    terminalized: 1,
     terminalLeaseCleaned: 0,
   });
 });
 
-test("command-free recovery resets a fenced sandbox before requeueing", async () => {
+test("command-free recovery confirms a fenced reset before finalizing without replay", async () => {
   const calls: string[] = [];
   const expired = run();
   const authority = {
@@ -369,13 +376,15 @@ test("command-free recovery resets a fenced sandbox before requeueing", async ()
           },
         };
       },
-      deleteAttemptRedaction: async () => {
-        calls.push("delete-redaction");
-        return { kind: "deleted" as const };
-      },
-      requeueAfterDaytonaAttemptCleanup: async () => {
-        calls.push("requeue");
-        return { kind: "requeued" as const, value: expired };
+      finalizeRun: async (
+        _operator: RunnerOperator,
+        input: FinalizeRunnerRunInput
+      ) => {
+        calls.push("finalize");
+        assert.equal(input.expectedVersion, authority.expectedVersion);
+        assert.equal(input.leaseToken, authority.leaseToken);
+        assert.equal(input.status, "failed");
+        return { kind: "finalized" as const, prunedRunIds: [], run: expired };
       },
       requeueExpiredDispatch: async () => ({ kind: "not_live" as const }),
       scanExpiredDispatchLeases: async () => {
@@ -391,12 +400,11 @@ test("command-free recovery resets a fenced sandbox before requeueing", async ()
     "resolve",
     "stop",
     "reset",
-    "delete-redaction",
-    "rollback-credential",
-    "requeue",
+    "finalize",
   ]);
   assert.equal(result.deferred, 0);
-  assert.equal(result.requeued, 1);
+  assert.equal(result.requeued, 0);
+  assert.equal(result.terminalized, 1);
 });
 
 test("cleanup-required attempts retain their fences without automatic workspace deletion or reacquisition", async () => {
@@ -551,15 +559,14 @@ test("retryable provider stop failure defers without resetting the sandbox", asy
   assert.equal(result.requeued, 0);
 });
 
-test("an absent attached sandbox resets accounting before fresh redispatch", async () => {
+test("an absent attached sandbox preserves evidence and finalizes without replay", async () => {
   const calls: string[] = [];
-  let accountingReset = false;
-  let daytonaCursorReset = false;
   const attached = run({
     daytonaCommandId: "command",
     daytonaLogCursor: 42,
     daytonaSessionId: "session",
     dispatchState: "running",
+    output: "already sanitized output",
     startedAt: new Date("2026-08-28T14:58:00.000Z"),
     status: "running",
   });
@@ -571,10 +578,8 @@ test("an absent attached sandbox resets accounting before fresh redispatch", asy
   } as RunnerDispatchAuthority;
   const result = await reconcileAndDispatch({
     dispatch: async () => {
-      assert.equal(accountingReset, true);
-      assert.equal(daytonaCursorReset, true);
-      calls.push("redispatch");
-      return { kind: "started" as const };
+      calls.push("dispatch");
+      return { kind: "idle" as const };
     },
     operator,
     provider: {
@@ -589,7 +594,6 @@ test("an absent attached sandbox resets accounting before fresh redispatch", asy
     randomToken: () => "adopted-lease",
     rollbackCredentialResources: async () => {
       calls.push("rollback-credential");
-      accountingReset = true;
     },
     store: {
       adoptExpiredDaytonaProcess: async () => {
@@ -604,23 +608,17 @@ test("an absent attached sandbox resets accounting before fresh redispatch", asy
           },
         };
       },
-      deleteAttemptRedaction: async () => {
-        calls.push("delete-redaction");
-        return { kind: "deleted" as const };
-      },
-      requeueAfterDaytonaAttemptCleanup: async () => {
-        calls.push("requeue");
-        const requeued = {
-          kind: "requeued" as const,
-          value: {
-            ...attached,
-            daytonaAttemptId: null,
-            daytonaLogCursor: 0,
-            daytonaSessionId: null,
-          },
-        };
-        daytonaCursorReset = requeued.value.daytonaLogCursor === 0;
-        return requeued;
+      finalizeRun: async (
+        _operator: RunnerOperator,
+        input: FinalizeRunnerRunInput
+      ) => {
+        calls.push("finalize");
+        assert.equal(input.expectedVersion, authority.expectedVersion);
+        assert.equal(input.leaseToken, authority.leaseToken);
+        assert.equal(input.status, "failed");
+        assert.equal(input.error?.retryable, false);
+        assert.equal(input.output, attached.output);
+        return { kind: "finalized" as const, prunedRunIds: [], run: attached };
       },
       requeueExpiredDispatch: async () => ({ kind: "not_live" as const }),
       scanExpiredDispatchLeases: async () => {
@@ -630,18 +628,11 @@ test("an absent attached sandbox resets accounting before fresh redispatch", asy
     } as never,
   });
 
-  assert.deepEqual(calls, [
-    "scan",
-    "adopt",
-    "resolve",
-    "delete-redaction",
-    "rollback-credential",
-    "requeue",
-    "redispatch",
-  ]);
+  assert.deepEqual(calls, ["scan", "adopt", "resolve", "finalize", "dispatch"]);
   assert.equal(result.adopted, 1);
-  assert.equal(result.dispatched, 1);
-  assert.equal(result.requeued, 1);
+  assert.equal(result.dispatched, 0);
+  assert.equal(result.requeued, 0);
+  assert.equal(result.terminalized, 1);
 });
 
 test("ambiguous sandbox provisioning attaches only the scanned generation", async () => {
@@ -1563,11 +1554,13 @@ test("a provider outage for one expired run does not abort unrelated recovery", 
           run: candidate,
         };
       },
-      deleteAttemptRedaction: async () => ({ kind: "deleted" as const }),
-      requeueAfterDaytonaAttemptCleanup: async () => ({
-        kind: "requeued" as const,
-        value: second,
-      }),
+      finalizeRun: async (
+        _operator: RunnerOperator,
+        input: FinalizeRunnerRunInput
+      ) => {
+        assert.equal(input.runId, second.id);
+        return { kind: "finalized" as const, prunedRunIds: [], run: second };
+      },
       requeueExpiredDispatch: async () => ({ kind: "not_live" as const }),
       scanExpiredDispatchLeases: async () => [first, second],
     } as never,
@@ -1575,7 +1568,8 @@ test("a provider outage for one expired run does not abort unrelated recovery", 
 
   assert.equal(claimed, 2);
   assert.equal(result.failures, 1);
-  assert.equal(result.requeued, 1);
+  assert.equal(result.requeued, 0);
+  assert.equal(result.terminalized, 1);
   assert.equal(result.expiredScanned, 2);
 });
 
