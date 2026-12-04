@@ -54,6 +54,91 @@ After a successful bind, even a start that omits the optional sandbox expectatio
 
 Migration 0047 adds the persistent agent pin after the owner-credential migration. If the runner stack lands first, regenerate billing’s pending migration against 0047. Before rolling back the application, suspend new admissions for pinned agents and drain their queued runs while pin enforcement is available. Preserve the recorded IDs, generations and run evidence.
 
+## Read sandbox inspection metadata
+
+Send the inspection-scoped request to `POST /api/agents/{agentId}/sandbox/inspection` with the bound sandbox ID and generation. To request provider metadata, use this body.
+
+```json
+{"expectedSandboxId":"sandbox-a","expectedGeneration":3,"includeProviderMetadata":true}
+```
+
+The following synthetic HTTP 200 response illustrates the opt-in contract. Within `observed.providerMetadata`, null means unknown, false means observed absence under the application convention, and zero means an explicitly empty volume list. The producer maps an undefined scalar to unknown and a runtime-null scalar to absence. The landed Castles caller preserves a nested unknown when the legacy value is false or zero. A positive legacy reading must agree with its detailed counterpart. Missing, mistyped or contradictory legacy fields produce `inspection_contract_violation`. Omitting the option preserves the legacy response. Daytona SDK 0.234.3 exposes neither OS nor architecture on this exact-ID read. Castles separately evaluates its pinned snapshot policy.
+
+```json
+{
+  "observed": {
+    "autoArchiveInterval": 10080,
+    "autoDeleteInterval": -1,
+    "autoDestroyAtConfigured": false,
+    "autoPauseInterval": null,
+    "autoStopInterval": 15,
+    "cpu": 2,
+    "diskGib": 10,
+    "domainAllowListConfigured": false,
+    "domainAllowListMatchesPolicy": true,
+    "gpu": null,
+    "identity": {
+      "configuration": "current",
+      "credentialBoundary": true,
+      "generationLabel": true,
+      "ownershipLabels": true
+    },
+    "linkedSandbox": false,
+    "memoryGib": 4,
+    "networkAllowListConfigured": false,
+    "networkBlockAll": false,
+    "outboundProxyConfigured": false,
+    "providerMetadata": {
+      "autoDestroyAtConfigured": null,
+      "linkedSandbox": false,
+      "platform": {
+        "architecture": null,
+        "os": null
+      },
+      "volumes": 0,
+      "warmPool": null
+    },
+    "public": false,
+    "snapshot": "coven-agents-copilot-2",
+    "state": "started",
+    "target": "us",
+    "volumes": 0,
+    "warmPool": false
+  },
+  "outcome": "observed",
+  "policy": {
+    "adapterVersion": "daytona-adapter-v1",
+    "capabilityContractVersion": "hosted-v1",
+    "credentialBoundaryVersion": "attempt-reset-v1",
+    "harnesses": [
+      {
+        "id": "copilot",
+        "package": "@github/copilot",
+        "version": "1.0.80"
+      }
+    ],
+    "resources": {
+      "cpu": 2,
+      "diskGib": 10,
+      "memoryGib": 4
+    },
+    "sdkVersion": "0.234.3",
+    "snapshotName": "coven-agents-copilot-2",
+    "target": "us"
+  },
+  "record": {
+    "agentId": "00000000-0000-4000-8000-000000000001",
+    "fence": "none",
+    "generation": 3,
+    "lifecycle": "ready",
+    "sandboxId": "sandbox-a"
+  },
+  "version": 1
+}
+```
+
+HTTP 200 means the inspection returned an observation. For the example above, the landed Castles caller renders `incompatible`. The landed consumer still expects its qualified SDK pin, so this example reports `sdk_generation_mismatch` for the current producer SDK. Negotiating detail adds `metadata_missing` for `autoDestroyAtConfigured` and `warmPool`. The explicit `linkedSandbox: false` and `volumes: 0` survive parsing. The human summary includes “platform not reported (policy: linux from the qualified snapshot)”. Explicit unknown satisfies the accepted reporting requirement independently for OS and architecture. [Acceptance decision](https://github.com/OpenCoven/coven-castles/issues/2#issuecomment-7274525353)
+
 ## Attempt identity and admission
 
 Read `run.id` and optional `run.attemptRef` from the authorized run snapshot. The server omits the reference until it prepares an attempt. Store the pair as opaque identifiers. Replaying the same operation and payload, reconnecting, or reading after cleanup returns the current or final reference. A new preparation allocates a fresh reference. The [prepared run fixture](fixtures/owner-run-attempt.json) shows a queued run after preparation and before launch.
