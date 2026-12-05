@@ -1,10 +1,9 @@
 export const DEFAULT_CHAT_MODEL = "openai/gpt-6.2-astra";
 
-export const titleModel = {
+export const titleModel: ChatModel = {
   description: "OpenAI's flagship agentic model",
-  // gatewayOrder: [],
   id: "openai/gpt-6.2-astra",
-  name: "Astra",
+  name: "Astra 6.2",
   provider: "openai",
 };
 
