@@ -1,13 +1,64 @@
 import { Suspense } from "react";
-import { BetaNotice } from "@/components/chat/beta-notice";
+import { auth, signOut } from "@/app/(auth)/auth";
 import { GithubSignInWithCallback } from "@/components/chat/github-sign-in";
+import { Button } from "@/components/ui/button";
+import { applicationPath } from "@/lib/application-path";
+import { isAllowedIdentity, readBetaGate } from "@/lib/beta";
 
-export default function Page() {
+async function signOutToLogin() {
+  "use server";
+  await signOut({
+    redirectTo: applicationPath("/login", process.env.NEXT_PUBLIC_BASE_PATH),
+  });
+}
+
+export default function Page(props: PageProps<"/login">) {
+  return (
+    <Suspense fallback={null}>
+      <LoginContent {...props} />
+    </Suspense>
+  );
+}
+
+async function LoginContent({ searchParams }: PageProps<"/login">) {
+  const betaRedirect = (await searchParams).beta === "1";
+  if (betaRedirect) {
+    const session = await auth();
+    if (
+      session?.user &&
+      !isAllowedIdentity(
+        readBetaGate({
+          BETA_ALLOWLIST: process.env.BETA_ALLOWLIST,
+          BETA_CAMPAIGN_ENABLED: process.env.BETA_CAMPAIGN_ENABLED,
+          BETA_MODE: process.env.BETA_MODE,
+        }),
+        session.user.email
+      )
+    ) {
+      return (
+        <>
+          <h1 className="font-semibold text-2xl tracking-tight">
+            You’re signed in
+          </h1>
+          <p className="text-muted-foreground text-sm">
+            This account doesn’t have beta access yet.
+          </p>
+          <form action={signOutToLogin}>
+            <Button type="submit" variant="outline">
+              Sign out
+            </Button>
+          </form>
+        </>
+      );
+    }
+  }
   return (
     <>
-      <Suspense fallback={null}>
-        <BetaNotice />
-      </Suspense>
+      {betaRedirect && (
+        <p className="mb-1 font-medium text-[11px] text-[var(--oc-accent)] uppercase tracking-[0.14em]">
+          Closed beta
+        </p>
+      )}
 
       <h1 className="font-semibold text-2xl tracking-tight">
         Create or access your account
