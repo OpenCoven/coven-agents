@@ -103,7 +103,9 @@ test.describe("Durable chat titles", () => {
       const createdIds: string[] = [];
       ownedChats.set(info.testId, createdIds);
       const initialHistory = Promise.withResolvers<void>();
+      const historyRequested = Promise.withResolvers<void>();
       await page.route(`**/api/messages?chatId=${chatId}`, async (route) => {
+        historyRequested.resolve();
         const response = await route.fetch();
         await initialHistory.promise;
         await route.fulfill({ response });
@@ -128,6 +130,8 @@ test.describe("Durable chat titles", () => {
       await page.goto(`/chat/${chatId}`);
       const input = page.getByTestId("multimodal-input");
       await expect(input).toBeVisible();
+      // The initial server-rendered input can be replaced during hydration.
+      await historyRequested.promise;
       const row = page.locator(`a[href="/chat/${chatId}"]`);
 
       await withTitlePersistencePaused(chatId, async (release) => {
