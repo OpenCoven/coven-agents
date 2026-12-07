@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { HARNESS_SPECS } from "@opencoven/harness";
 import {
   applicationTableInventory,
+  HERMETIC_USERS,
   seedHermeticUsers,
 } from "../tests/e2e/hermetic-db";
 import {
@@ -411,6 +412,12 @@ export async function runHermeticE2E(
         "tests/e2e/session-revocation-hermetic.test.ts",
         testEnvironment
       );
+
+      await playwright("tests/e2e/closed-beta-login.test.ts", {
+        ...testEnvironment,
+        BETA_ALLOWLIST: HERMETIC_USERS.subscriberA.email,
+        BETA_MODE: "on",
+      });
 
       const beforeDemo = await applicationTableInventory(url);
       await playwright("tests/e2e/demo.test.ts", {
