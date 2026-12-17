@@ -1,0 +1,143 @@
+// Local integration only. No environment, provider SDK, persisted account
+// or production verifier keys are used here. Both listeners are ephemeral.
+
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
+import WebSocket, { WebSocketServer } from "ws";
+import {
+  createWorkOSAccessTokenVerifier,
+  WORKOS_ISSUER,
+} from "@/lib/auth/workos-access-token";
+import { DesktopAccess } from "@/lib/desktop/access";
+import { desktopGateway } from "@/lib/desktop/gateway";
+import {
+  daytonaSandboxLabels,
+  daytonaSandboxName,
+} from "@/lib/runner/daytona/names";
+import { DAYTONA_CREDENTIAL_BOUNDARY_VERSION } from "@/lib/runner/daytona/sandbox";
+import { tenantForUser } from "@/lib/session";
+
+async function run() {
+  if (
+    process.argv[2] !== "--loopback-fixture" ||
+    process.env.NODE_ENV === "production"
+  ) {
+    throw new Error("Developer fixture only");
+  }
+  const directory = mkdtempSync(join(tmpdir(), "coven-desktop-"));
+  const out = join(directory, "connection.json");
+  const revoke = join(directory, "revoke");
+  process.once("exit", () =>
+    rmSync(directory, { force: true, recursive: true })
+  );
+  const accountId = "00000000-0000-4000-8000-000000000001";
+  const id = "00000000-0000-4000-8000-000000000002";
+  const sandboxId = "00000000-0000-4000-8000-000000000003";
+  const tenant = tenantForUser(accountId);
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const clientId = "client_local";
+  const until = Date.now() + 1_800_000;
+  const token = await new SignJWT({ client_id: clientId, sid: "session_A" })
+    .setIssuer(`${WORKOS_ISSUER}/user_management/${clientId}`)
+    .setSubject("user_A")
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(until / 1000))
+    .setProtectedHeader({ alg: "RS256" })
+    .sign(privateKey);
+  const access = new DesktopAccess({
+    accounts: async () => [
+      {
+        authVersion: 1,
+        emailVerified: true,
+        id: accountId,
+        subscribedUntil: new Date(until),
+      },
+    ],
+    agents: async (session, filter) =>
+      session.tenant === tenant && (!filter || filter === id)
+        ? [
+            {
+              daytonaSandboxId: sandboxId,
+              id,
+              name: "Studio",
+              pinnedSandboxGeneration: null,
+              pinnedSandboxId: null,
+              sandboxGeneration: 2,
+              sandboxLifecycle: "ready",
+              sandboxTrust: "unrestricted",
+              tenant,
+            },
+          ]
+        : [],
+    permitted: (value) => value === accountId,
+    sandbox: async () => ({
+      computerUse: { getStatus: async () => ({ status: "running" }) },
+      getSignedPreviewUrl: async () => ({
+        url: "https://6080-opaque.preview.invalid/",
+      }),
+      id: sandboxId,
+      labels: {
+        ...daytonaSandboxLabels(tenant, id),
+        credentialBoundaryVersion: DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
+        sandboxGeneration: "2",
+      },
+      name: daytonaSandboxName(tenant, id),
+      public: false,
+      state: "started",
+    }),
+    sessionExpiry: async () => (existsSync(revoke) ? 0 : until),
+    user: async () => ({ email: "alice@example.invalid", kind: "verified" }),
+    verify: createWorkOSAccessTokenVerifier(
+      { apiKey: "fixture", clientId },
+      {
+        issuerMode: "client",
+        keys: createLocalJWKSet({ keys: [await exportJWK(publicKey)] }),
+      }
+    ),
+  });
+  const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  upstream.on("connection", (peer) => {
+    peer.send(Buffer.from("RFB 003.008\n"));
+    peer.on("message", (data) => peer.send(data));
+  });
+  await once(upstream, "listening");
+  const addr = upstream.address();
+  if (!addr || typeof addr === "string") {
+    throw new Error("Missing loopback address");
+  }
+  const server = desktopGateway(
+    access,
+    "preview.invalid",
+    () => new WebSocket(`ws://127.0.0.1:${addr.port}`),
+    500
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const local = server.address();
+  if (!local || typeof local === "string") {
+    throw new Error("Missing loopback address");
+  }
+  writeFileSync(`${out}.tmp`, JSON.stringify({ port: local.port, token }), {
+    flag: "wx",
+    mode: 0o600,
+  });
+  renameSync(`${out}.tmp`, out);
+  const cleanup = () => process.exit(0);
+  setTimeout(cleanup, 1_800_000);
+  process.once("SIGTERM", cleanup);
+  process.once("SIGINT", cleanup);
+  console.log(out);
+}
+run().catch(() => {
+  console.error("Local fixture failed");
+  process.exit(1);
+});

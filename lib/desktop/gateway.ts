@@ -1,0 +1,278 @@
+import "server-only";
+
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import WebSocket, { type RawData, WebSocketServer } from "ws";
+import { z } from "zod";
+import {
+  type DesktopAccess,
+  type DesktopLease,
+  preview,
+  Refusal,
+} from "./access";
+
+const grantRequest = z.strictObject({ accountId: z.string(), id: z.string() });
+const renewal = z.strictObject({ grant: z.string().regex(/^[\w-]{43}$/u) });
+const MAX_MESSAGE = 4 * 1024 * 1024;
+const MAX_CONTROL = 512;
+
+async function body(request: IncomingMessage) {
+  if (
+    request.headers["content-type"]?.split(";")[0]?.trim() !==
+    "application/json"
+  ) {
+    throw new Refusal(415);
+  }
+  let input = "";
+  for await (const chunk of request) {
+    input += chunk.toString("utf8");
+    if (input.length > MAX_CONTROL) {
+      throw new Refusal(413);
+    }
+  }
+  try {
+    return grantRequest.parse(JSON.parse(input));
+  } catch {
+    // biome-ignore lint/style/useErrorCause: Request content must not survive validation.
+    throw new Refusal(400);
+  }
+}
+
+async function handle(request: IncomingMessage, access: DesktopAccess) {
+  const list =
+    request.method === "GET" && request.url === "/api/desktop/machines";
+  const grant =
+    request.method === "POST" && request.url === "/api/desktop/grant";
+  if (!(list || grant) || request.headers.origin) {
+    throw new Refusal(404);
+  }
+  const input = grant ? await body(request) : null;
+  const owner = await access.authenticate(
+    new Request("https://gateway.invalid/", {
+      headers: { authorization: request.headers.authorization ?? "" },
+    })
+  );
+  return input ? access.issue(owner, input) : access.list(owner);
+}
+
+function reply(response: ServerResponse, status: number, data: unknown) {
+  response.writeHead(status, {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(JSON.stringify(data));
+}
+
+function send(to: WebSocket, data: RawData, stop: () => void) {
+  if (to.readyState !== WebSocket.OPEN || to.bufferedAmount > MAX_MESSAGE * 2) {
+    stop();
+    return;
+  }
+  to.send(data, { binary: true }, (error) => {
+    if (error) {
+      stop();
+    }
+  });
+}
+
+// No preview URL, upstream header, close reason or provider error crosses
+// the gateway. Text on the client socket is reserved for single-use renewal.
+function relay(
+  client: WebSocket,
+  upstream: WebSocket,
+  access: DesktopAccess,
+  initial: DesktopLease,
+  checkMs: number,
+  authorizedAt: number
+) {
+  let lease = initial;
+  let checking = false;
+  let renewing = false;
+  let closed = false;
+  let lastCheck = authorizedAt;
+  let deadline: NodeJS.Timeout;
+  const expired = () =>
+    Date.now() >= Math.min(lease.deadline, lastCheck + checkMs * 2);
+  const stop = () => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    clearInterval(interval);
+    clearTimeout(deadline);
+    client.terminate();
+    upstream.terminate();
+  };
+  const arm = () => {
+    clearTimeout(deadline);
+    deadline = setTimeout(
+      stop,
+      Math.max(
+        0,
+        Math.min(lease.deadline, lastCheck + checkMs * 2) - Date.now()
+      )
+    );
+  };
+  const interval = setInterval(() => {
+    if (expired()) {
+      stop();
+      return;
+    }
+    if (checking) {
+      return;
+    }
+    checking = true;
+    const snapshot = lease;
+    const started = Date.now();
+    access
+      .recheck(snapshot)
+      .then((result) => {
+        checking = false;
+        if (closed || snapshot !== lease) {
+          return;
+        }
+        if (expired()) {
+          stop();
+          return;
+        }
+        lease.deadline = result.deadline;
+        lastCheck = started;
+        arm();
+      })
+      .catch(stop);
+  }, checkMs);
+  arm();
+  for (const socket of [client, upstream]) {
+    socket.on("error", stop);
+    socket.on("close", stop);
+  }
+  client.pause();
+  upstream.on("open", () => client.resume());
+  upstream.on("message", (data, binary) => {
+    if (!binary || expired()) {
+      return stop();
+    }
+    send(client, data, stop);
+  });
+  client.on("message", (data, binary) => {
+    if (expired()) {
+      return stop();
+    }
+    if (binary) {
+      return send(upstream, data, stop);
+    }
+    if (renewing || !Buffer.isBuffer(data) || data.length > MAX_CONTROL) {
+      return stop();
+    }
+    try {
+      const { grant } = renewal.parse(JSON.parse(data.toString()));
+      renewing = true;
+      const started = Date.now();
+      access
+        .redeem(grant, lease)
+        .then((result) => {
+          if (closed || expired()) {
+            return stop();
+          }
+          renewing = false;
+          ({ lease } = result);
+          lastCheck = started;
+          arm();
+        })
+        .catch(stop);
+    } catch {
+      stop();
+    }
+  });
+}
+
+function connectPreview(url: URL) {
+  return new WebSocket(url, {
+    followRedirects: false,
+    handshakeTimeout: 8000,
+    headers: { "X-Daytona-Skip-Last-Activity-Update": "true" },
+    maxPayload: MAX_MESSAGE,
+    perMessageDeflate: false,
+  });
+}
+
+export function desktopGateway(
+  access: DesktopAccess,
+  domain: string,
+  connect = connectPreview,
+  checkMs = 10_000
+) {
+  const streams = new WebSocketServer({
+    maxPayload: MAX_MESSAGE,
+    noServer: true,
+    perMessageDeflate: false,
+  });
+  const server = createServer(
+    { headersTimeout: 5000, requestTimeout: 10_000 },
+    (request, response) => {
+      handle(request, access)
+        .then((data) => reply(response, 200, data))
+        .catch((error) =>
+          reply(response, error instanceof Refusal ? error.status : 503, {
+            error: "desktop_unavailable",
+          })
+        );
+    }
+  );
+  server.maxConnections = 128;
+  server.on("upgrade", (request, socket, head) => {
+    socket.on("error", () => socket.destroy());
+    const grant = /^Bearer ([\w-]{43})$/u.exec(
+      request.headers.authorization ?? ""
+    )?.[1];
+    if (
+      !grant ||
+      request.method !== "GET" ||
+      request.url !== "/api/desktop/stream" ||
+      request.headers.origin ||
+      request.headers.upgrade?.toLowerCase() !== "websocket"
+    ) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    // Start the revocation budget before any I/O. Provider latency and
+    // queued event-loop callbacks must not buy extra time on this lease.
+    const authorizedAt = Date.now();
+    const staleAt = authorizedAt + checkMs * 2;
+    const reject = () => {
+      if (!socket.destroyed && !socket.writableEnded) {
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      }
+    };
+    const timeout = setTimeout(reject, checkMs * 2);
+    const stale = (lease: DesktopLease) =>
+      socket.destroyed ||
+      socket.writableEnded ||
+      Date.now() >= Math.min(staleAt, lease.deadline);
+    access
+      .redeem(grant)
+      .then(async ({ lease, sandbox }) => {
+        if (stale(lease)) {
+          return reject();
+        }
+        const url = await preview(sandbox, domain);
+        if (stale(lease)) {
+          return reject();
+        }
+        streams.handleUpgrade(request, socket, head, (client) => {
+          try {
+            relay(client, connect(url), access, lease, checkMs, authorizedAt);
+          } catch {
+            client.terminate();
+          }
+        });
+      })
+      .catch(reject)
+      .finally(() => clearTimeout(timeout));
+  });
+  return server;
+}

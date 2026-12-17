@@ -1,0 +1,503 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import test, { type TestContext } from "node:test";
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
+import WebSocket, { WebSocketServer } from "ws";
+import {
+  createWorkOSAccessTokenVerifier,
+  WORKOS_ISSUER,
+} from "@/lib/auth/workos-access-token";
+import {
+  daytonaSandboxLabels,
+  daytonaSandboxName,
+} from "@/lib/runner/daytona/names";
+import { DAYTONA_CREDENTIAL_BOUNDARY_VERSION } from "@/lib/runner/daytona/sandbox";
+import { tenantForUser } from "@/lib/session";
+import {
+  DesktopAccess,
+  type DesktopDependencies,
+  preview,
+  Refusal,
+  workOSSessionExpiry,
+} from "./access";
+import { desktopGateway } from "./gateway";
+
+const signing = generateKeyPair("RS256");
+const clientId = "client_local";
+const domain = "preview.invalid";
+const signed = `https://6080-opaque.${domain}/`;
+const future = () => Date.now() + 600_000;
+
+async function sign(
+  sessionId = "session_A",
+  expiry = future(),
+  subject = "user_A",
+  issuer = `${WORKOS_ISSUER}/user_management/${clientId}`
+) {
+  return new SignJWT({ client_id: clientId, sid: sessionId })
+    .setIssuer(issuer)
+    .setSubject(subject)
+    .setIssuedAt()
+    .setExpirationTime(Math.floor(expiry / 1000))
+    .setProtectedHeader({ alg: "RS256" })
+    .sign((await signing).privateKey);
+}
+
+async function fixture() {
+  const accountId = randomUUID();
+  const id = randomUUID();
+  const tenant = tenantForUser(accountId);
+  const email = "a@example.invalid";
+  const account = {
+    authVersion: 1,
+    emailVerified: true,
+    id: accountId,
+    subscribedUntil: new Date(future()),
+  };
+  const agent = {
+    daytonaSandboxId: randomUUID(),
+    id,
+    name: "Studio",
+    pinnedSandboxGeneration: null,
+    pinnedSandboxId: null,
+    sandboxGeneration: 2,
+    sandboxLifecycle: "ready" as const,
+    sandboxTrust: "unrestricted" as "unrestricted" | "clean" | "restricted",
+    tenant,
+  };
+  const observed = {
+    computerUse: { getStatus: async () => ({ status: "running" }) },
+    getSignedPreviewUrl: (port: number, seconds: number) => {
+      assert.equal(port, 6080);
+      assert.equal(seconds, 30);
+      return Promise.resolve({ url: signed });
+    },
+    id: agent.daytonaSandboxId,
+    labels: {
+      ...daytonaSandboxLabels(tenant, id),
+      credentialBoundaryVersion: DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
+      sandboxGeneration: "2",
+    },
+    name: daytonaSandboxName(tenant, id),
+    public: false,
+    state: "started",
+  };
+  const keys = createLocalJWKSet({
+    keys: [await exportJWK((await signing).publicKey)],
+  });
+  const deps: DesktopDependencies = {
+    accounts: async () => [account],
+    agents: async (session, filter) =>
+      session.tenant === agent.tenant && (!filter || id === filter)
+        ? [agent]
+        : [],
+    permitted: (value) => value === accountId,
+    sandbox: (key) => {
+      assert.equal(key, agent.daytonaSandboxId);
+      return Promise.resolve(observed);
+    },
+    sessionExpiry: async () => future(),
+    user: async () => ({ email, kind: "verified" }),
+    verify: createWorkOSAccessTokenVerifier(
+      { apiKey: "fixture", clientId },
+      { issuerMode: "client", keys }
+    ),
+  };
+  const access = new DesktopAccess(deps);
+  const auth = (jwt: string) =>
+    access.authenticate(
+      new Request("https://gateway.invalid/", {
+        headers: { authorization: `Bearer ${jwt}` },
+      })
+    );
+  const token = await sign();
+  const owner = await auth(token);
+  const input = { accountId, id };
+  const issue = () => access.issue(owner, input);
+  return {
+    access,
+    account,
+    agent,
+    auth,
+    deps,
+    input,
+    issue,
+    observed,
+    owner,
+    token,
+  };
+}
+
+test("verified identity, paid subscription and allowlist precede provider calls", async () => {
+  const { access, account, auth, deps, token, input } = await fixture();
+  deps.agents = () => {
+    throw new Error("forbidden");
+  };
+  await assert.rejects(auth(await sign("session_A", Date.now() - 500)), {
+    status: 401,
+  });
+  await assert.rejects(auth(`${token}x`), { status: 401 });
+  account.subscribedUntil = new Date(0);
+  deps.accounts = async () => [
+    {
+      ...account,
+      campaignExpiresAt: new Date(future()),
+      campaignGrantedAt: new Date(),
+    },
+  ];
+  const guest = await auth(token);
+  assert.deepEqual((await access.list(guest)).machines, []);
+  await assert.rejects(access.issue(guest, input), { status: 403 });
+  deps.accounts = async () => [account, account];
+  await assert.rejects(auth(token), { status: 403 });
+  deps.accounts = async () => [account];
+  deps.permitted = () => false;
+  await assert.rejects(auth(token), { status: 403 });
+});
+
+test("client issuer excludes legacy and other clients, legacy requires its own mode", async () => {
+  const { auth, token } = await fixture();
+  const legacy = await sign("session_A", future(), "user_A", WORKOS_ISSUER);
+  await assert.rejects(auth(legacy), Refusal);
+  await assert.rejects(
+    auth(
+      await sign(
+        "session_A",
+        future(),
+        "user_A",
+        `${WORKOS_ISSUER}/user_management/client_other`
+      )
+    ),
+    Refusal
+  );
+  const keys = createLocalJWKSet({
+    keys: [await exportJWK((await signing).publicKey)],
+  });
+  const verify = createWorkOSAccessTokenVerifier(
+    { apiKey: "fixture", clientId },
+    { issuerMode: "legacy", keys }
+  );
+  assert.equal((await verify(legacy)).kind, "verified");
+  assert.equal((await verify(token)).kind, "rejected");
+});
+
+for (const trust of ["clean", "restricted", undefined] as const) {
+  test(`missing or non-interactive trust (${trust}) prevents all provider access and invalidates grants`, async () => {
+    const { access, agent, owner, issue, deps } = await fixture();
+    const current = await access.redeem((await issue()).grant);
+    const { grant } = await issue();
+    Object.assign(agent, { sandboxTrust: trust });
+    deps.sandbox = () => {
+      throw new Error("unexpected provider request");
+    };
+    assert.equal((await access.list(owner)).machines[0].status, "unavailable");
+    await assert.rejects(issue(), Refusal);
+    await assert.rejects(access.redeem(grant), Refusal);
+    await assert.rejects(access.recheck(current.lease), Refusal);
+  });
+}
+
+test("only a new connection probes Toolbox, never listing, polls, grant creation or renewal", async () => {
+  const { access, issue, owner, observed } = await fixture();
+  let probes = 0;
+  observed.computerUse.getStatus = () => {
+    probes += 1;
+    return Promise.resolve({ status: "running" });
+  };
+  await access.list(owner);
+  const { grant } = await issue();
+  assert.equal(probes, 0);
+  const { lease } = await access.redeem(grant);
+  assert.equal(probes, 1);
+  await access.recheck(lease);
+  await access.redeem((await issue()).grant, lease);
+  assert.equal(probes, 1);
+});
+
+test("ownership requires tenant, durable ID, private provider, generation, desktop and matching account", async () => {
+  const { access, agent, input, issue, observed, owner } = await fixture();
+  await assert.rejects(
+    access.issue(owner, { ...input, accountId: randomUUID() }),
+    Refusal
+  );
+  await assert.rejects(
+    access.issue(owner, { ...input, id: agent.daytonaSandboxId }),
+    Refusal
+  );
+  const status = async () => (await access.list(owner)).machines[0].status;
+  observed.state = "stopped";
+  assert.equal(await status(), "sleeping");
+  await assert.rejects(issue(), Refusal);
+  observed.state = "starting";
+  assert.equal(await status(), "starting");
+  observed.state = "started";
+  observed.public = true;
+  await assert.rejects(issue(), Refusal);
+  observed.public = false;
+  observed.computerUse.getStatus = async () => ({ status: "inactive" });
+  assert.equal(await status(), "ready");
+  await assert.rejects(access.redeem((await issue()).grant), Refusal);
+  observed.computerUse.getStatus = async () => ({ status: "active" });
+  observed.labels.sandboxGeneration = "5";
+  await assert.rejects(issue(), Refusal);
+  observed.labels.sandboxGeneration = "2";
+  observed.id = randomUUID();
+  await assert.rejects(issue(), Refusal);
+  agent.tenant = tenantForUser(randomUUID());
+  assert.deepEqual((await access.list(owner)).machines, []);
+  await assert.rejects(issue(), Refusal);
+});
+
+test("another paid subscriber cannot see, claim or renew the first subscriber's machine", async () => {
+  const a = await fixture();
+  const b = await fixture();
+  a.deps.user = async (userId) => ({
+    email: userId === "user_A" ? a.owner.email : "b@example.invalid",
+    kind: "verified",
+  });
+  a.deps.accounts = async (email) =>
+    email === a.owner.email ? [a.account] : [b.account];
+  a.deps.permitted = () => true;
+  a.deps.agents = async (session) =>
+    [a.agent, b.agent].filter((agent) => agent.tenant === session.tenant);
+  a.deps.sandbox = async (id) =>
+    id === a.observed.id ? a.observed : b.observed;
+  const ownerB = await a.auth(await sign("session_B", future(), "user_B"));
+  assert.deepEqual(
+    (await a.access.list(ownerB)).machines.map((row) => row.id),
+    [b.input.id]
+  );
+  await assert.rejects(a.access.issue(ownerB, a.input), Refusal);
+  await assert.rejects(
+    a.access.issue(ownerB, { ...b.input, id: a.input.id }),
+    Refusal
+  );
+  const { lease } = await a.access.redeem((await a.issue()).grant);
+  const other = await a.access.issue(ownerB, b.input);
+  await assert.rejects(a.access.redeem(other.grant, lease), Refusal);
+  a.deps.accounts = async () => [b.account];
+  await assert.rejects(a.access.recheck(lease), Refusal);
+});
+
+test("grants are single-use, expire, and cannot renew across sessions or replacement desktops", async (t) => {
+  const { access, agent, auth, input, issue, observed } = await fixture();
+  const { grant } = await issue();
+  const first = access.redeem(grant);
+  await assert.rejects(access.redeem(grant), Refusal);
+  const { lease } = await first;
+  const other = await access.issue(await auth(await sign("session_B")), input);
+  await assert.rejects(access.redeem(other.grant, lease), Refusal);
+  agent.sandboxGeneration += 1;
+  observed.labels.sandboxGeneration = "3";
+  await assert.rejects(access.recheck(lease), Refusal);
+  const stale = await issue();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(stale.expiresAt) });
+  await assert.rejects(access.redeem(stale.grant), Refusal);
+});
+
+test("live session lookup rejects another user, revoked and missing sessions", async () => {
+  const row = {
+    expires_at: new Date(future()).toISOString(),
+    id: "session_A",
+    status: "active",
+    user_id: "user_A",
+  };
+  const request = async () => Response.json({ data: [row] });
+  const expiry = () =>
+    workOSSessionExpiry("fixture", "user_A", "session_A", request);
+  assert.equal(await expiry(), Date.parse(row.expires_at));
+  row.user_id = "user_B";
+  assert.equal(await expiry(), 0);
+  row.user_id = "user_A";
+  row.status = "revoked";
+  assert.equal(await expiry(), 0);
+  row.status = "active";
+  row.id = "session_B";
+  assert.equal(await expiry(), 0);
+});
+
+test("signed preview only connects to the configured TLS domain and desktop port", async () => {
+  const { observed } = await fixture();
+  assert.equal(
+    (await preview(observed, domain)).href,
+    `wss://6080-opaque.${domain}/websockify`
+  );
+  await Promise.all(
+    [
+      signed.replace("https", "http"),
+      signed.replace("6080", "2280"),
+      `${signed}anything`,
+      signed.replace(domain, `${domain}.invalid`),
+    ].map((url) =>
+      assert.rejects(
+        preview(
+          { ...observed, getSignedPreviewUrl: () => Promise.resolve({ url }) },
+          domain
+        ),
+        Refusal
+      )
+    )
+  );
+});
+
+async function loopback(t: TestContext) {
+  const f = await fixture();
+  const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(upstream, "listening");
+  const addr = upstream.address();
+  assert.ok(addr && typeof addr === "object");
+  upstream.on("connection", (peer) =>
+    peer.on("message", (data, binary) => {
+      assert.ok(binary);
+      peer.send(data);
+    })
+  );
+  const server = desktopGateway(
+    f.access,
+    domain,
+    (url) => {
+      assert.equal(url.pathname, "/websockify");
+      return new WebSocket(`ws://127.0.0.1:${addr.port}`);
+    },
+    300
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    for (const peer of upstream.clients) {
+      peer.terminate();
+    }
+    upstream.close();
+    server.close();
+    server.closeAllConnections();
+  });
+  const local = server.address();
+  assert.ok(local && typeof local === "object");
+  const origin = `127.0.0.1:${local.port}/api/desktop`;
+  const headers = {
+    authorization: `Bearer ${f.token}`,
+    "Content-Type": "application/json",
+  };
+  const api = (path: string, input?: unknown) =>
+    fetch(`http://${origin}/${path}`, {
+      body: JSON.stringify(input),
+      headers,
+      method: input ? "POST" : "GET",
+    });
+  const open = (grant: string) =>
+    new WebSocket(`ws://${origin}/stream`, {
+      headers: { authorization: `Bearer ${grant}` },
+    });
+  return { ...f, api, open, upstream };
+}
+
+test("HTTP surface strips provider data, rejects extra fields and never accepts cookies", async (t) => {
+  const { api, input, owner } = await loopback(t);
+  const list = await api("machines");
+  assert.equal(list.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await list.json(), {
+    accountId: input.accountId,
+    email: owner.email,
+    machines: [{ id: input.id, name: "Studio", status: "ready" }],
+    subscribed: true,
+  });
+  assert.equal(
+    (await fetch(list.url, { headers: { cookie: "login=fixture" } })).status,
+    401
+  );
+  assert.equal(
+    (await api("grant", { ...input, sandboxId: randomUUID() })).status,
+    400
+  );
+  const response = await api("grant", input);
+  assert.deepEqual(Object.keys(await response.json()).sort(), [
+    "expiresAt",
+    "grant",
+  ]);
+});
+
+for (const reason of [
+  "logout",
+  "subscription",
+  "version",
+  "unavailable",
+  "client",
+]) {
+  test(`binary relay renews, refuses replay, closes both sides on ${reason}`, {
+    timeout: 12_000,
+  }, async (t) => {
+    const { account, deps, open, issue, upstream } = await loopback(t);
+    const connected = once(upstream, "connection");
+    const { grant } = await issue();
+    const socket = open(grant);
+    await once(socket, "open");
+    const [peer] = await connected;
+    const upstreamClosed = once(peer, "close");
+    const closed = once(socket, "close");
+    await assert.rejects(once(open(grant), "open"), /403/);
+    const data = Buffer.from("RFB 003.008\n");
+    socket.send(JSON.stringify({ grant: (await issue()).grant }));
+    socket.send(data);
+    const [reply] = await once(socket, "message");
+    assert.deepEqual(reply, data);
+    if (reason === "logout") {
+      deps.sessionExpiry = async () => 0;
+    }
+    if (reason === "subscription") {
+      account.subscribedUntil = new Date(0);
+    }
+    if (reason === "version") {
+      account.authVersion += 1;
+    }
+    if (reason === "unavailable") {
+      deps.accounts = () => {
+        throw new Error("offline");
+      };
+    }
+    if (reason === "client") {
+      socket.close();
+    }
+    await Promise.all([closed, upstreamClosed]);
+  });
+}
+
+for (const phase of ["authorization", "preview"]) {
+  test(`upgrade refuses a late ${phase} response even before timers run`, async (t) => {
+    const { deps, issue, observed, open, upstream, account } =
+      await loopback(t);
+    const { grant } = await issue();
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    let previews = 0;
+    const delay = () => t.mock.timers.tick(601);
+    deps.accounts = () => {
+      if (phase === "authorization") {
+        delay();
+      }
+      return Promise.resolve([account]);
+    };
+    observed.getSignedPreviewUrl = () => {
+      previews += 1;
+      if (phase === "preview") {
+        delay();
+      }
+      return Promise.resolve({ url: signed });
+    };
+    await assert.rejects(once(open(grant), "open"), /403/);
+    assert.equal(previews, phase === "authorization" ? 0 : 1);
+    assert.equal(upstream.clients.size, 0);
+  });
+}
+
+test("a stalled upgrade times out and a late provider resolution cannot dial upstream", {
+  timeout: 5000,
+}, async (t) => {
+  const { issue, observed, open, upstream } = await loopback(t);
+  const { grant } = await issue();
+  const held = Promise.withResolvers<{ url: string }>();
+  observed.getSignedPreviewUrl = () => held.promise;
+  await assert.rejects(once(open(grant), "open"), /403/);
+  held.resolve({ url: signed });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(upstream.clients.size, 0);
+});
