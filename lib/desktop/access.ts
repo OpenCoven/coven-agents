@@ -18,6 +18,7 @@ import {
 } from "@/lib/runner/daytona/names";
 import {
   assertDaytonaCredentialBoundary,
+  boundSandboxPolicyMatches,
   type DaytonaSandboxConfiguration,
   daytonaSandboxConfigurationIdentity,
 } from "@/lib/runner/daytona/sandbox";
@@ -37,24 +38,23 @@ type Agent = Pick<
   | "sandboxLifecycle"
   | "sandboxTrust"
   | "daytonaSandboxId"
+  | "desktopState"
+  | "warmStatus"
   | "pinnedSandboxId"
   | "pinnedSandboxGeneration"
 > & { busy: boolean };
 
-type Sandbox = {
+type Sandbox = Parameters<typeof boundSandboxPolicyMatches>[0] & {
   id: string;
   name: string;
-  labels: Record<string, string>;
   public: boolean;
   state?: string;
   desiredState?: string;
-  snapshot?: string;
-  target?: string;
   computerUse: { getStatus: () => Promise<{ status?: string }> };
   getSignedPreviewUrl: (
     port: number,
     seconds: number
-  ) => Promise<{ url: string }>;
+  ) => Promise<{ url: string; sandboxId?: string; port?: number }>;
 };
 
 export type DesktopDependencies = {
@@ -159,16 +159,15 @@ async function inspect(
   agent: Agent
 ) {
   if (
+    agent.desktopState !== "reserved" ||
+    agent.warmStatus !== "ready" ||
     agent.busy !== false ||
     agent.tenant !== tenant ||
     !agent.daytonaSandboxId ||
     agent.sandboxTrust !== "unrestricted" ||
     agent.sandboxLifecycle !== "ready" ||
-    (agent.pinnedSandboxId === null) !==
-      (agent.pinnedSandboxGeneration === null) ||
-    (agent.pinnedSandboxId !== null &&
-      (agent.daytonaSandboxId !== agent.pinnedSandboxId ||
-        agent.sandboxGeneration !== agent.pinnedSandboxGeneration))
+    agent.daytonaSandboxId !== agent.pinnedSandboxId ||
+    agent.sandboxGeneration !== agent.pinnedSandboxGeneration
   ) {
     return { status: "unavailable" } as const;
   }
@@ -208,7 +207,7 @@ async function inspect(
         } as const;
       }
       if (
-        sandbox.target !== deps.runnerPolicy.target ||
+        !boundSandboxPolicyMatches(sandbox, deps.runnerPolicy) ||
         daytonaSandboxConfigurationIdentity(sandbox, deps.runnerPolicy) !==
           "current"
       ) {
@@ -427,6 +426,9 @@ export class DesktopAccess {
 
 export async function preview(sandbox: Sandbox, domain: string) {
   const signed = await sandbox.getSignedPreviewUrl(DAYTONA_NOVNC_PORT, 30);
+  if (signed.sandboxId !== sandbox.id || signed.port !== DAYTONA_NOVNC_PORT) {
+    throw new Refusal(503);
+  }
   const url = new URL(signed.url);
   const [label] = url.hostname.split(".");
   if (

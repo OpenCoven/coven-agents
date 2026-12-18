@@ -8,7 +8,7 @@ Phase 0 requires current delivery issues, no `AT RISK` worktrees, a secondary-wo
 
 ## Subscriber desktops · 2026-12-18
 
-[Issue #353](https://github.com/OpenCoven/coven-agents/issues/353) tracks the optional [Chat desktop gateway](docs/operations/subscriber-desktops.md). The gateway is disabled by default and uses an existing private desktop. [Issue #356](https://github.com/OpenCoven/coven-agents/issues/356) adds a separate graphical snapshot procedure, deployment probes and an offline rehearsal with Chat. Restrict any approved staging test to a dedicated project with dispatch and new admissions paused. Keep hosted access pending until the staging operator verifies WorkOS sign-in, subscription enforcement, account isolation and revocation on a running graphical desktop. The Phase 0 and release gates remain unchanged.
+[Issue #353](https://github.com/OpenCoven/coven-agents/issues/353) tracks the optional [Chat desktop gateway](docs/operations/subscriber-desktops.md). The gateway is disabled by default and uses an existing private desktop. [Issue #356](https://github.com/OpenCoven/coven-agents/issues/356) adds a separate graphical snapshot procedure, deployment probes and an offline rehearsal with Chat. Migration 0053 makes a desktop reservation permanent until decommissioning. Only a new, prewarmed and pinned agent without prior work or credentials can qualify. Use a dedicated project and pause admissions during setup. Keep hosted access pending until the staging operator verifies WorkOS sign-in, subscription enforcement, account isolation and revocation on a running graphical desktop. The Phase 0 and release gates remain unchanged.
 
 ## Delivery checkpoint — 2026-11-25
 

@@ -5291,6 +5291,12 @@ export function createRunnerStore(database: RunnerStoreDatabase) {
         if (!agent) {
           return { kind: "not_found" };
         }
+        if (agent.desktopState === "reserved") {
+          return {
+            kind: "sandbox_binding_refused",
+            reason: "fence_outstanding",
+          };
+        }
         const pinnedId = optionalColumn<string>(agent, "pinnedSandboxId");
         const pinnedBinding = pinnedId
           ? {

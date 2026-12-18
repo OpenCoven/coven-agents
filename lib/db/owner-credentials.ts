@@ -7,6 +7,7 @@ import {
   gt,
   isNull,
   lte,
+  ne,
   sql,
 } from "drizzle-orm";
 import {
@@ -78,7 +79,11 @@ export function issueOwnerCredential(
         and(eq(user.id, owner.userId), eq(user.authVersion, owner.authVersion))
       )
       .where(
-        and(eq(runnerAgent.id, agentId), eq(runnerAgent.tenant, owner.tenant))
+        and(
+          eq(runnerAgent.id, agentId),
+          eq(runnerAgent.tenant, owner.tenant),
+          ne(runnerAgent.desktopState, "reserved")
+        )
       )
       .for("share");
     if (!agent) {

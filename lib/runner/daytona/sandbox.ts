@@ -1453,8 +1453,29 @@ function boundDomainAllowListMatches(
 }
 
 /** Observed policy must match too: labels alone cannot attest mutable settings. */
-function boundSandboxPolicyMatches(
-  sandbox: Sandbox,
+export function boundSandboxPolicyMatches(
+  sandbox: Pick<
+    Sandbox,
+    | "labels"
+    | "snapshot"
+    | "target"
+    | "cpu"
+    | "memory"
+    | "disk"
+    | "gpu"
+    | "autoStopInterval"
+    | "autoArchiveInterval"
+    | "autoDeleteInterval"
+    | "autoPauseInterval"
+    | "autoDestroyAt"
+    | "domainAllowList"
+    | "networkAllowList"
+    | "outboundProxyUrl"
+    | "networkBlockAll"
+    | "linkedSandboxId"
+    | "warmPoolId"
+    | "volumes"
+  >,
   configuration: DaytonaSandboxConfiguration
 ): boolean {
   return (

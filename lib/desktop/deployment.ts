@@ -8,7 +8,7 @@ import { isDesktopGeneration } from "@/lib/runner/daytona/image";
 import { daytonaSandboxConfiguration } from "@/lib/runner/daytona/sandbox";
 import { isCanonicalUuid } from "@/lib/session";
 
-function validDatabase(value?: string) {
+export function validDatabase(value?: string) {
   if (!value) {
     return false;
   }

@@ -64,33 +64,48 @@ async function fixture() {
     DAYTONA_SNAPSHOT: "coven-agents-copilot-4",
     NODE_ENV: "test",
   });
+  const sandboxId: string = randomUUID();
   const agent = {
     busy: false,
-    daytonaSandboxId: randomUUID(),
+    daytonaSandboxId: sandboxId,
+    desktopState: "reserved" as const,
     id,
     name: "Studio",
-    pinnedSandboxGeneration: null,
-    pinnedSandboxId: null,
-    sandboxGeneration: 2,
+    pinnedSandboxGeneration: 1,
+    pinnedSandboxId: sandboxId,
+    sandboxGeneration: 1,
     sandboxLifecycle: "ready" as const,
     sandboxTrust: "unrestricted" as "unrestricted" | "clean" | "restricted",
     tenant,
+    warmStatus: "ready" as const,
   };
   const observed = {
+    ...runnerPolicy.resources,
+    autoArchiveInterval: runnerPolicy.autoArchiveInterval,
+    autoDeleteInterval: runnerPolicy.autoDeleteInterval,
+    autoPauseInterval: 0,
+    autoStopInterval: runnerPolicy.autoStopInterval,
     computerUse: { getStatus: async () => ({ status: "running" }) },
+    domainAllowList: runnerPolicy.domainAllowList,
     getSignedPreviewUrl: (port: number, seconds: number) => {
       assert.equal(port, 6080);
       assert.equal(seconds, 30);
-      return Promise.resolve({ url: signed });
+      return Promise.resolve({
+        port: 6080,
+        sandboxId: agent.daytonaSandboxId,
+        url: signed,
+      });
     },
+    gpu: 0,
     id: agent.daytonaSandboxId,
     labels: {
       ...daytonaSandboxLabels(tenant, id),
       configurationId: runnerPolicy.configurationId ?? "",
       credentialBoundaryVersion: DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
-      sandboxGeneration: "2",
+      sandboxGeneration: "1",
     },
     name: daytonaSandboxName(tenant, id),
+    networkBlockAll: false,
     public: false,
     snapshot: runnerPolicy.snapshotName,
     state: "started",
@@ -255,7 +270,7 @@ test("ownership requires tenant, durable ID, private provider, generation, deskt
   observed.computerUse.getStatus = async () => ({ status: "active" });
   observed.labels.sandboxGeneration = "5";
   await assert.rejects(issue(), Refusal);
-  observed.labels.sandboxGeneration = "2";
+  observed.labels.sandboxGeneration = "1";
   observed.id = randomUUID();
   await assert.rejects(issue(), Refusal);
   agent.tenant = tenantForUser(randomUUID());
@@ -305,6 +320,8 @@ test("grants are single-use, expire, and cannot renew across sessions or replace
   agent.sandboxGeneration += 1;
   observed.labels.sandboxGeneration = "3";
   await assert.rejects(access.recheck(lease), Refusal);
+  agent.sandboxGeneration -= 1;
+  observed.labels.sandboxGeneration = "1";
   const stale = await issue();
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(stale.expiresAt) });
   await assert.rejects(access.redeem(stale.grant), Refusal);
@@ -346,7 +363,11 @@ test("signed preview only connects to the configured TLS domain and desktop port
     ].map((url) =>
       assert.rejects(
         preview(
-          { ...observed, getSignedPreviewUrl: () => Promise.resolve({ url }) },
+          {
+            ...observed,
+            getSignedPreviewUrl: () =>
+              Promise.resolve({ port: 6080, sandboxId: observed.id, url }),
+          },
           domain
         ),
         Refusal
@@ -439,6 +460,7 @@ for (const reason of [
   "busy",
   "stopped",
   "profile change",
+  "network drift",
   "client",
 ]) {
   test(`binary relay renews, refuses replay, closes both sides on ${reason}`, {
@@ -482,6 +504,9 @@ for (const reason of [
     if (reason === "profile change") {
       observed.snapshot = "coven-agents-copilot-3";
     }
+    if (reason === "network drift") {
+      observed.domainAllowList = "drift.invalid";
+    }
     if (reason === "client") {
       socket.close();
     }
@@ -508,7 +533,11 @@ for (const phase of ["authorization", "preview"]) {
       if (phase === "preview") {
         delay();
       }
-      return Promise.resolve({ url: signed });
+      return Promise.resolve({
+        port: 6080,
+        sandboxId: observed.id,
+        url: signed,
+      });
     };
     await assert.rejects(once(open(grant), "open"), /503/);
     assert.equal(previews, phase === "authorization" ? 0 : 1);
@@ -521,10 +550,14 @@ test("a stalled upgrade times out and a late provider resolution cannot dial ups
 }, async (t) => {
   const { issue, observed, open, upstream } = await loopback(t);
   const { grant } = await issue();
-  const held = Promise.withResolvers<{ url: string }>();
+  const held = Promise.withResolvers<{
+    port: number;
+    sandboxId: string;
+    url: string;
+  }>();
   observed.getSignedPreviewUrl = () => held.promise;
   await assert.rejects(once(open(grant), "open"), /503/);
-  held.resolve({ url: signed });
+  held.resolve({ port: 6080, sandboxId: observed.id, url: signed });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(upstream.clients.size, 0);
 });
@@ -597,4 +630,66 @@ test("stream refusal distinguishes an inactive desktop from an outage and recove
   const socket = open((await issue()).grant);
   await once(socket, "open");
   socket.terminate();
+});
+
+test("policy drift and missing desktop reservations refuse grants", async () => {
+  const { agent, issue, observed } = await fixture();
+  const original = { ...observed };
+  const check = async (change: Record<string, unknown>) => {
+    const fields = Object.keys(change);
+    Object.assign(observed, change);
+    await assert.rejects(issue(), Refusal);
+    for (const field of fields) {
+      Reflect.deleteProperty(observed, field);
+    }
+    Object.assign(observed, original);
+  };
+  for (const change of [
+    { domainAllowList: "other.invalid" },
+    { autoStopInterval: 1 },
+    { cpu: 16 },
+    { gpu: 1 },
+    { volumes: [{}] },
+    { networkAllowList: "all" },
+    { outboundProxyUrl: "https://invalid" },
+    { autoDestroyAt: new Date() },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each drift changes the same observed provider record.
+    await check(change);
+  }
+  await issue();
+  Object.assign(agent, { desktopState: "fresh" });
+  await assert.rejects(issue(), Refusal);
+  Object.assign(agent, {
+    desktopState: "reserved",
+    pinnedSandboxGeneration: null,
+    pinnedSandboxId: null,
+  });
+  await assert.rejects(issue(), Refusal);
+});
+
+test("even a valid signed URL needs the exact provider sandbox ID and numeric port", async () => {
+  const { observed } = await fixture();
+  const good = { port: 6080, sandboxId: observed.id, url: signed };
+  await Promise.all(
+    [
+      { sandboxId: undefined },
+      { sandboxId: "other" },
+      { port: undefined },
+      { port: 5900 },
+      { port: "6080" },
+    ].map((change) =>
+      assert.rejects(
+        preview(
+          {
+            ...observed,
+            getSignedPreviewUrl: () =>
+              Promise.resolve({ ...good, ...change } as typeof good),
+          },
+          domain
+        ),
+        Refusal
+      )
+    )
+  );
 });

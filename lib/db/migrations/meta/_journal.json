@@ -372,6 +372,13 @@
       "when": 1795659754788,
       "tag": "0052_pilot_admission_window",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797583277754,
+      "tag": "0053_desktop_reservation",
+      "breakpoints": true
     }
   ]
 }

@@ -178,14 +178,16 @@ async function run() {
               {
                 busy: state === "busy",
                 daytonaSandboxId: sandboxId,
+                desktopState: "reserved",
                 id,
                 name: "Studio",
-                pinnedSandboxGeneration: null,
-                pinnedSandboxId: null,
-                sandboxGeneration: 2,
+                pinnedSandboxGeneration: 1,
+                pinnedSandboxId: sandboxId,
+                sandboxGeneration: 1,
                 sandboxLifecycle: "ready",
                 sandboxTrust: "unrestricted",
                 tenant,
+                warmStatus: "ready",
               },
             ]
           : []
@@ -194,22 +196,34 @@ async function run() {
     runnerPolicy,
     sandbox: () =>
       Promise.resolve({
+        ...runnerPolicy.resources,
+        autoArchiveInterval: runnerPolicy.autoArchiveInterval,
+        autoDeleteInterval: runnerPolicy.autoDeleteInterval,
+        autoPauseInterval: 0,
+        autoStopInterval: runnerPolicy.autoStopInterval,
         computerUse: {
           getStatus: () =>
             Promise.resolve({
               status: state === "inactive" ? "stopped" : "running",
             }),
         },
+        domainAllowList: runnerPolicy.domainAllowList,
         getSignedPreviewUrl: () =>
-          Promise.resolve({ url: "https://6080-opaque.preview.invalid/" }),
+          Promise.resolve({
+            port: 6080,
+            sandboxId,
+            url: "https://6080-opaque.preview.invalid/",
+          }),
+        gpu: 0,
         id: sandboxId,
         labels: {
           ...daytonaSandboxLabels(tenant, id),
           configurationId: runnerPolicy.configurationId ?? "",
           credentialBoundaryVersion: DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
-          sandboxGeneration: "2",
+          sandboxGeneration: "1",
         },
         name: daytonaSandboxName(tenant, id),
+        networkBlockAll: false,
         public: false,
         snapshot: state === "headless" ? "coven-agents-copilot-3" : snapshot,
         state: status[state],
