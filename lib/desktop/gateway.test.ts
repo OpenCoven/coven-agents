@@ -12,7 +12,10 @@ import {
   daytonaSandboxLabels,
   daytonaSandboxName,
 } from "@/lib/runner/daytona/names";
-import { DAYTONA_CREDENTIAL_BOUNDARY_VERSION } from "@/lib/runner/daytona/sandbox";
+import {
+  DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
+  daytonaSandboxConfiguration,
+} from "@/lib/runner/daytona/sandbox";
 import { tenantForUser } from "@/lib/session";
 import {
   DesktopAccess,
@@ -55,7 +58,14 @@ async function fixture() {
     id: accountId,
     subscribedUntil: new Date(future()),
   };
+  const runnerPolicy = daytonaSandboxConfiguration({
+    DAYTONA_API_KEY: "fixture",
+    DAYTONA_DOMAIN_ALLOW_LIST: "example.invalid",
+    DAYTONA_SNAPSHOT: "coven-agents-copilot-4",
+    NODE_ENV: "test",
+  });
   const agent = {
+    busy: false,
     daytonaSandboxId: randomUUID(),
     id,
     name: "Studio",
@@ -76,12 +86,15 @@ async function fixture() {
     id: agent.daytonaSandboxId,
     labels: {
       ...daytonaSandboxLabels(tenant, id),
+      configurationId: runnerPolicy.configurationId ?? "",
       credentialBoundaryVersion: DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
       sandboxGeneration: "2",
     },
     name: daytonaSandboxName(tenant, id),
     public: false,
+    snapshot: runnerPolicy.snapshotName,
     state: "started",
+    target: String(runnerPolicy.target),
   };
   const keys = createLocalJWKSet({
     keys: [await exportJWK((await signing).publicKey)],
@@ -93,6 +106,7 @@ async function fixture() {
         ? [agent]
         : [],
     permitted: (value) => value === accountId,
+    runnerPolicy,
     sandbox: (key) => {
       assert.equal(key, agent.daytonaSandboxId);
       return Promise.resolve(observed);
@@ -422,12 +436,16 @@ for (const reason of [
   "subscription",
   "version",
   "unavailable",
+  "busy",
+  "stopped",
+  "profile change",
   "client",
 ]) {
   test(`binary relay renews, refuses replay, closes both sides on ${reason}`, {
     timeout: 12_000,
   }, async (t) => {
-    const { account, deps, open, issue, upstream } = await loopback(t);
+    const { account, agent, observed, deps, open, issue, upstream } =
+      await loopback(t);
     const connected = once(upstream, "connection");
     const { grant } = await issue();
     const socket = open(grant);
@@ -435,7 +453,7 @@ for (const reason of [
     const [peer] = await connected;
     const upstreamClosed = once(peer, "close");
     const closed = once(socket, "close");
-    await assert.rejects(once(open(grant), "open"), /403/);
+    await assert.rejects(once(open(grant), "open"), /401/);
     const data = Buffer.from("RFB 003.008\n");
     socket.send(JSON.stringify({ grant: (await issue()).grant }));
     socket.send(data);
@@ -454,6 +472,15 @@ for (const reason of [
       deps.accounts = () => {
         throw new Error("offline");
       };
+    }
+    if (reason === "busy") {
+      agent.busy = true;
+    }
+    if (reason === "stopped") {
+      observed.state = "stopped";
+    }
+    if (reason === "profile change") {
+      observed.snapshot = "coven-agents-copilot-3";
     }
     if (reason === "client") {
       socket.close();
@@ -483,7 +510,7 @@ for (const phase of ["authorization", "preview"]) {
       }
       return Promise.resolve({ url: signed });
     };
-    await assert.rejects(once(open(grant), "open"), /403/);
+    await assert.rejects(once(open(grant), "open"), /503/);
     assert.equal(previews, phase === "authorization" ? 0 : 1);
     assert.equal(upstream.clients.size, 0);
   });
@@ -496,8 +523,78 @@ test("a stalled upgrade times out and a late provider resolution cannot dial ups
   const { grant } = await issue();
   const held = Promise.withResolvers<{ url: string }>();
   observed.getSignedPreviewUrl = () => held.promise;
-  await assert.rejects(once(open(grant), "open"), /403/);
+  await assert.rejects(once(open(grant), "open"), /503/);
   held.resolve({ url: signed });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(upstream.clients.size, 0);
+});
+
+test("only idle, approved, private graphical snapshots can open and keep a lease", async () => {
+  const { access, deps, agent, issue, observed, owner } = await fixture();
+  const status = async () => (await access.list(owner)).machines[0].status;
+  const { lease } = await access.redeem((await issue()).grant);
+  observed.snapshot = "coven-agents-copilot-3";
+  assert.equal(await status(), "headless");
+  await assert.rejects(issue(), Refusal);
+  await assert.rejects(access.recheck(lease), Refusal);
+  observed.snapshot = "";
+  assert.equal(await status(), "unavailable");
+  observed.snapshot = deps.runnerPolicy.snapshotName;
+  observed.target = "eu";
+  await assert.rejects(issue(), Refusal);
+  observed.target = "us";
+  const original = observed.labels.configurationId;
+  observed.labels.configurationId = "unknown";
+  await assert.rejects(issue(), Refusal);
+  observed.labels.configurationId = original;
+  assert.equal(await status(), "ready");
+  Object.assign(observed, { desiredState: "stopped" });
+  assert.equal(await status(), "unavailable");
+  Object.assign(observed, { desiredState: "started" });
+  agent.busy = true;
+  let lookups = 0;
+  deps.sandbox = () => {
+    lookups += 1;
+    return Promise.resolve(observed);
+  };
+  assert.equal(await status(), "unavailable");
+  await assert.rejects(access.recheck(lease), Refusal);
+  await assert.rejects(issue(), Refusal);
+  assert.equal(lookups, 0);
+});
+
+test("ended or impersonated live sessions are refused even when marked active", async () => {
+  const row = {
+    expires_at: new Date(future()).toISOString(),
+    id: "session_A",
+    status: "active",
+    user_id: "user_A",
+  };
+  await Promise.all(
+    [{ ended_at: new Date().toISOString() }, { impersonator: {} }].map(
+      async (extra) => {
+        const request = async () =>
+          Response.json({ data: [{ ...row, ...extra }] });
+        assert.equal(
+          await workOSSessionExpiry("fixture", "user_A", "session_A", request),
+          0
+        );
+      }
+    )
+  );
+});
+
+test("stream refusal distinguishes an inactive desktop from an outage and recovers on a new grant", async (t) => {
+  const { issue, observed, open, upstream } = await loopback(t);
+  observed.computerUse.getStatus = async () => ({ status: "inactive" });
+  const { grant } = await issue();
+  await assert.rejects(once(open(grant), "open"), /409/);
+  await assert.rejects(once(open(grant), "open"), /401/);
+  observed.computerUse.getStatus = () => Promise.reject(new Error("sensitive"));
+  await assert.rejects(once(open((await issue()).grant), "open"), /503/);
+  assert.equal(upstream.clients.size, 0);
+  observed.computerUse.getStatus = async () => ({ status: "running" });
+  const socket = open((await issue()).grant);
+  await once(socket, "open");
+  socket.terminate();
 });

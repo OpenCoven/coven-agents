@@ -4,6 +4,7 @@ import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
+  STATUS_CODES,
 } from "node:http";
 import WebSocket, { type RawData, WebSocketServer } from "ws";
 import { z } from "zod";
@@ -243,9 +244,11 @@ export function desktopGateway(
     // queued event-loop callbacks must not buy extra time on this lease.
     const authorizedAt = Date.now();
     const staleAt = authorizedAt + checkMs * 2;
-    const reject = () => {
+    const reject = (status = 503) => {
       if (!socket.destroyed && !socket.writableEnded) {
-        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+        socket.end(
+          `HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n`
+        );
       }
     };
     const timeout = setTimeout(reject, checkMs * 2);
@@ -271,7 +274,7 @@ export function desktopGateway(
           }
         });
       })
-      .catch(reject)
+      .catch((error) => reject(error instanceof Refusal ? error.status : 503))
       .finally(() => clearTimeout(timeout));
   });
   return server;

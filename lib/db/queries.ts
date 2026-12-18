@@ -70,6 +70,7 @@ import {
   idempotencyRecord,
   message,
   minutePack,
+  runnerAgent,
   type Suggestion,
   stream,
   stripeEvent,
@@ -154,6 +155,44 @@ export async function getUser(email: string): Promise<User[]> {
   } catch (error) {
     throw new ChatbotError("bad_request:database", { cause: error });
   }
+}
+
+// Drizzle removes table qualifiers from interpolated column references in
+// single-table projections. Keep both sides of this correlation explicit.
+// Even a terminal run may still have an outstanding credential cleanup.
+export const desktopAgentProjection = {
+  busy: sql<boolean>`"RunnerAgent".status <> 'idle' OR EXISTS (
+    SELECT 1 FROM "RunnerRun" r
+    WHERE r.tenant = "RunnerAgent".tenant AND r."agentId" = "RunnerAgent".id
+      AND (r.status IN ('queued', 'running') OR r."dispatchState" <> 'terminal'
+        OR r."daytonaAttemptId" IS NOT NULL OR r."daytonaSessionId" IS NOT NULL
+        OR r."daytonaCommandId" IS NOT NULL)
+  )`,
+  daytonaSandboxId: runnerAgent.daytonaSandboxId,
+  id: runnerAgent.id,
+  name: runnerAgent.name,
+  pinnedSandboxGeneration: runnerAgent.pinnedSandboxGeneration,
+  pinnedSandboxId: runnerAgent.pinnedSandboxId,
+  sandboxGeneration: runnerAgent.sandboxGeneration,
+  sandboxLifecycle: runnerAgent.sandboxLifecycle,
+  sandboxTrust: runnerAgent.sandboxTrust,
+  tenant: runnerAgent.tenant,
+};
+
+// A zero-row projection verifies the gateway role and schema without
+// selecting anyone as a principal or reading any subscriber records.
+export async function checkDesktopDatabase() {
+  await db.select(desktopAgentProjection).from(runnerAgent).limit(0);
+  await db
+    .select({
+      authVersion: user.authVersion,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      id: user.id,
+      subscribedUntil: user.subscribedUntil,
+    })
+    .from(user)
+    .limit(0);
 }
 
 // A second match is sufficient to refuse ambiguous identity. Check local

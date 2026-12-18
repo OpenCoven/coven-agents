@@ -138,6 +138,25 @@ export function createDaytonaCopilotImage(): Image {
     .workdir(WORKSPACE_DIRECTORY);
 }
 
+// The existing generations (1–3) are headless. Later names still require
+// explicit operator approval and a successful service check at connection.
+export function isDesktopGeneration(name: string) {
+  return /^coven-agents-copilot-(?:[4-9]|[1-9]\d+)$/u.test(name);
+}
+
+// Daytona starts the stack separately. No listeners or credentials are
+// baked into the image, and the default runner image stays headless.
+export function createDaytonaDesktopImage(): Image {
+  return createDaytonaCopilotImage().runCommands(
+    "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends " +
+      "xvfb xfce4 xfce4-terminal x11vnc novnc websockify dbus-x11 " +
+      "libx11-6 libxrandr2 libxext6 libxrender1 libxfixes3 libxss1 libxtst6 libxi6 " +
+      "xauth x11-xserver-utils fonts-dejavu-core " +
+      "&& command -v Xvfb && command -v startxfce4 && command -v x11vnc && command -v websockify " +
+      "&& rm -rf /var/lib/apt/lists/*"
+  );
+}
+
 export function createDaytonaSnapshotDefinition(
   configuration: Pick<
     DaytonaSnapshotConfiguration,

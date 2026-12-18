@@ -1,9 +1,11 @@
 import { pathToFileURL } from "node:url";
 import { Daytona } from "@daytona/sdk";
 import {
+  createDaytonaDesktopImage,
   type DaytonaSnapshotService,
   daytonaClientConfiguration,
   daytonaSnapshotConfiguration,
+  isDesktopGeneration,
   provisionDaytonaSnapshot,
   sanitizeDaytonaBuildLog,
   verifyDaytonaSnapshot,
@@ -33,8 +35,12 @@ export async function runDaytonaSnapshot(
   args: readonly string[] = process.argv.slice(2),
   snapshotService?: DaytonaSnapshotService
 ): Promise<number> {
-  if (args.length > 1 || (args.length === 1 && args[0] !== "--verify")) {
-    output.error("Usage: daytona-snapshot.ts [--verify]");
+  const desktop = args[0] === "--desktop";
+  if (
+    args.length > 1 ||
+    (args.length === 1 && args[0] !== "--verify" && !desktop)
+  ) {
+    output.error("Usage: daytona-snapshot.ts [--verify|--desktop]");
     return 1;
   }
 
@@ -52,6 +58,14 @@ export async function runDaytonaSnapshot(
     return 1;
   }
 
+  if (
+    desktop &&
+    (!isDesktopGeneration(configuration.snapshotName) ||
+      environment.DESKTOP_SNAPSHOT !== configuration.snapshotName)
+  ) {
+    output.error("Choose a new, explicitly approved desktop generation.");
+    return 1;
+  }
   let service: DaytonaSnapshotService;
   try {
     service =
@@ -68,6 +82,7 @@ export async function runDaytonaSnapshot(
       args[0] === "--verify"
         ? await verifyDaytonaSnapshot(configuration, service)
         : await provisionDaytonaSnapshot(configuration, {
+            ...(desktop ? { image: createDaytonaDesktopImage() } : {}),
             log: output.log,
             snapshot: service,
           });
