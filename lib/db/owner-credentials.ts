@@ -89,7 +89,9 @@ export function issueOwnerCredential(
     if (!agent) {
       return null;
     }
-    const issuedAt = new Date();
+    // Lookup checks database time. Both fields must share one instant
+    // even if the app clock differs or the INSERT waits on a lock.
+    const issuedAt = sql`statement_timestamp()`;
     const { secret, digest } = issueOwnerSecret();
     const [record] = await tx
       .insert(credential)
@@ -97,7 +99,7 @@ export function issueOwnerCredential(
         ...owner,
         agentId,
         digest,
-        expiresAt: new Date(issuedAt.getTime() + ownerCredentialLifetimeMs),
+        expiresAt: sql`${issuedAt} + ${ownerCredentialLifetimeMs}::double precision * interval '1 millisecond'`,
         issuedAt,
         scopes,
       })
