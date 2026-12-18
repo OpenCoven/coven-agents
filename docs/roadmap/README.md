@@ -1,7 +1,7 @@
 # Planning Document Registry
 
 - Status: current operating index
-- Last reviewed: 2026-11-23
+- Last reviewed: 2026-12-17
 
 This registry is the entry point for Coven Agents planning documents. GitHub issues track repository work and acceptance. Tracked Markdown contains public outcomes, operating policy, proposals, and evidence. Keep private material out of both.
 
@@ -21,7 +21,7 @@ This registry is the entry point for Coven Agents planning documents. GitHub iss
 | --- | --- | --- | --- | --- | --- |
 | [`ROADMAP.md`](../../ROADMAP.md) | Strategy | Current | Delivery summary | 2026-11-25 | — |
 | [`POLISH.md`](../../POLISH.md) | Decision log | Historical | Repository evidence | 2026-08-31 | [Current state](current-state.md), [implementation sequence](implementation-sequence.md) |
-| [`docs/roadmap/README.md`](README.md) | Registry | Current | Operating policy | 2026-11-25 | — |
+| [`docs/roadmap/README.md`](README.md) | Registry | Current | Operating policy | 2026-12-17 | — |
 | [`docs/roadmap/current-state.md`](current-state.md) | State | Current | Repository evidence | 2026-11-25 | — |
 | [`docs/roadmap/daytona-cutover-audit-2026-08-29.md`](daytona-cutover-audit-2026-08-29.md) | Evidence | Historical | Repository evidence | 2026-08-31 | [Current state](current-state.md), [verification matrix](verification-matrix.md), [cutover attestation](../operations/daytona-cutover-attestation.md) |
 | [`docs/roadmap/delivery-governance.md`](delivery-governance.md) | Governance | Current | Operating policy | 2026-08-31 | — |
@@ -34,6 +34,7 @@ This registry is the entry point for Coven Agents planning documents. GitHub iss
 | [`docs/proposals/run-diagnostics.md`](../proposals/run-diagnostics.md) | Proposal | Proposed | Non-authoritative proposal | 2026-08-31 | — |
 | [`docs/superpowers/README.md`](../superpowers/README.md) | Tombstone | Superseded | Repository evidence | 2026-08-31 | [Delivery governance](delivery-governance.md) |
 | [`docs/operations/daytona-cutover-attestation.md`](../operations/daytona-cutover-attestation.md) | Evidence | Current | Repository evidence | 2026-08-31 | — |
+| [`docs/operations/subscriber-desktops.md`](../operations/subscriber-desktops.md) | Governance | Current | Operating policy | 2026-12-17 | — |
 | [`docs/operations/vercel-git-deployment-disablement.md`](../operations/vercel-git-deployment-disablement.md) | Governance | Current | Operating policy | 2026-08-31 | — |
 | [`docs/operations/pack-draw-ledger.md`](../operations/pack-draw-ledger.md) | Proposal | Historical | Repository evidence | 2026-11-23 | [Release readiness](release-readiness.md#database-migration), [verification matrix](verification-matrix.md#billing-ledger-checkpoint) |
 | [`docs/operations/codex-claude-cli.md`](../operations/codex-claude-cli.md) | Verification | Current | Repository evidence | 2026-11-22 | — |
