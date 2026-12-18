@@ -2,14 +2,17 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import postgres from "postgres";
-import { ownerBearerDigest } from "../runner/owner-credential";
+import {
+  ownerBearerDigest,
+  ownerCredentialLifetimeMs,
+} from "../runner/owner-credential";
 import { tenantForUser } from "../session";
 
 const url = process.env.OWNER_CREDENTIAL_TEST_URL;
 
 test("scoped issuance persists only the digest and revocation takes effect on the next lookup", {
   skip: !url,
-}, async () => {
+}, async (t) => {
   assert.ok(url && process.env.POSTGRES_URL === url);
   const {
     issueOwnerCredential,
@@ -42,15 +45,25 @@ test("scoped issuance persists only the digest and revocation takes effect on th
       (await findAuthorizedOwnerCredential(digest, "run:read", { runId }))?.id,
       issued.id
     );
+    // Issuance and immediate dispatch must agree even on separate hosts.
+    // Keep validation on the database clock without an acceptance window.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 60_000 });
     const machine = await issueOwnerCredential(owner, agentId, [
       "run:start",
       "run:events",
     ]);
+    t.mock.timers.reset();
     assert.ok(machine);
+    assert.equal(
+      machine.expiresAt.getTime() - machine.issuedAt.getTime(),
+      ownerCredentialLifetimeMs
+    );
     const mayDispatch = () =>
       mayDispatchOwnerRun(machine.id, agentId, tenant, owner.authVersion);
     assert.equal(await mayDispatch(), true);
-    await sql`update "RunnerOwnerCredential" set scopes=array['run:events'] where id=${machine.id}`;
+    await sql`update "RunnerOwnerCredential" set "issuedAt"=now()+interval '1 minute', "expiresAt"=now()+interval '2 minutes' where id=${machine.id}`;
+    assert.equal(await mayDispatch(), false);
+    await sql`update "RunnerOwnerCredential" set "issuedAt"=now(), "expiresAt"=now()+interval '1 hour', scopes=array['run:events'] where id=${machine.id}`;
     assert.equal(await mayDispatch(), false);
     await sql`update "RunnerOwnerCredential" set scopes=array['run:start'], "issuedAt"=now()-interval '2 hours', "expiresAt"=now()-interval '1 hour' where id=${machine.id}`;
     assert.equal(await mayDispatch(), false);
