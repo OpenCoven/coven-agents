@@ -32,6 +32,10 @@ const RAISE_EXCEPTION_CODE = "P0001";
  * this list identical to the migration sources.
  */
 export const RUNNER_DATABASE_GUARDS = [
+  "Agent history cannot be cleared",
+  "Desktop agent is reserved",
+  "Desktop reservation requires a fresh dedicated machine",
+  "Desktop reservation requires a prewarmed agent",
   "GitHub capability authority is immutable",
   "GitHub operation live connection tenant mismatch",
   "GitHub operation pre-send retry transition is invalid",
@@ -45,6 +49,7 @@ export const RUNNER_DATABASE_GUARDS = [
   "Ordinary runner run cannot persist team broker authority",
   "Project operation requires exact current authority",
   "Read-only GitHub operation dispatch state is immutable",
+  "Reserved desktop cannot return to execution",
   "Restricted execution requires a clean sandbox trust profile",
   "Runner execution authority is immutable",
   "Sent GitHub operation dispatch state is immutable",
