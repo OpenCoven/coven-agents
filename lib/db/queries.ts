@@ -21,6 +21,7 @@ import type { ArtifactKind } from "@/components/chat/artifact";
 import type { VisibilityType } from "@/components/chat/visibility-selector";
 import { adminAccounts, adminOverview } from "@/lib/admin/directory";
 import { DEFAULT_CHAT_TITLE } from "@/lib/ai/title-text";
+import { tenantForUser } from "@/lib/session";
 import type {
   IdempotencyClaimHandle,
   IdempotencyStore,
@@ -70,6 +71,7 @@ import {
   idempotencyRecord,
   message,
   minutePack,
+  runnerAgent,
   type Suggestion,
   stream,
   stripeEvent,
@@ -154,6 +156,82 @@ export async function getUser(email: string): Promise<User[]> {
   } catch (error) {
     throw new ChatbotError("bad_request:database", { cause: error });
   }
+}
+
+// Operator only. The gateway login cannot update RunnerAgent. Admission
+// and credential issuance lock this same agent, so recheck after locking.
+export function reserveDesktop(
+  input: {
+    accountId: string;
+    agentId: string;
+    expectedSandboxId: string;
+    expectedGeneration: number;
+  },
+  commit: boolean
+) {
+  const tenant = tenantForUser(input.accountId);
+  return db.transaction(async (tx) => {
+    if (commit) {
+      await tx.execute(
+        sql`SELECT id FROM "RunnerAgent" WHERE id=${input.agentId} AND tenant=${tenant} FOR UPDATE`
+      );
+    }
+    const match = sql`id=${input.agentId} AND tenant=${tenant}
+        AND "desktopState"='fresh' AND "sandboxTrust"='clean'
+        AND "sandboxLifecycle"='ready' AND "warmStatus"='ready' AND "warmAttemptVersion">0
+        AND status='idle' AND "lastRunAt" IS NULL
+        AND "sandboxGeneration"=1 AND "sandboxGeneration"=${input.expectedGeneration}
+        AND "daytonaSandboxId"=${input.expectedSandboxId}
+        AND "pinnedSandboxId"="daytonaSandboxId" AND "pinnedSandboxGeneration"="sandboxGeneration"
+        AND NOT EXISTS (SELECT 1 FROM "RunnerRun" WHERE "agentId"=${input.agentId})
+        AND NOT EXISTS (SELECT 1 FROM "RunnerOwnerCredential" WHERE "agentId"=${input.agentId})`;
+    const rows = await tx.execute(
+      commit
+        ? sql`UPDATE "RunnerAgent" SET "desktopState"='reserved' WHERE ${match} RETURNING id`
+        : sql`SELECT id FROM "RunnerAgent" WHERE ${match}`
+    );
+    return rows.length === 1;
+  });
+}
+
+// Drizzle removes table qualifiers from interpolated column references in
+// single-table projections. Keep both sides of this correlation explicit.
+// Even a terminal run may still have an outstanding credential cleanup.
+export const desktopAgentProjection = {
+  busy: sql<boolean>`"RunnerAgent".status <> 'idle' OR EXISTS (
+    SELECT 1 FROM "RunnerRun" r
+    WHERE r.tenant = "RunnerAgent".tenant AND r."agentId" = "RunnerAgent".id
+      AND (r.status IN ('queued', 'running') OR r."dispatchState" <> 'terminal'
+        OR r."daytonaAttemptId" IS NOT NULL OR r."daytonaSessionId" IS NOT NULL
+        OR r."daytonaCommandId" IS NOT NULL)
+  )`,
+  daytonaSandboxId: runnerAgent.daytonaSandboxId,
+  desktopState: runnerAgent.desktopState,
+  id: runnerAgent.id,
+  name: runnerAgent.name,
+  pinnedSandboxGeneration: runnerAgent.pinnedSandboxGeneration,
+  pinnedSandboxId: runnerAgent.pinnedSandboxId,
+  sandboxGeneration: runnerAgent.sandboxGeneration,
+  sandboxLifecycle: runnerAgent.sandboxLifecycle,
+  sandboxTrust: runnerAgent.sandboxTrust,
+  tenant: runnerAgent.tenant,
+  warmStatus: runnerAgent.warmStatus,
+};
+
+// A zero-row projection verifies the gateway role and schema without
+// selecting anyone as a principal or reading any subscriber records.
+export async function checkDesktopDatabase() {
+  await db.select(desktopAgentProjection).from(runnerAgent).limit(0);
+  await db
+    .select({
+      authVersion: user.authVersion,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      id: user.id,
+      subscribedUntil: user.subscribedUntil,
+    })
+    .from(user)
+    .limit(0);
 }
 
 // A second match is sufficient to refuse ambiguous identity. Check local

@@ -145,5 +145,65 @@ test("snapshot CLI reports invalid arguments with the supported usage", async ()
   );
 
   assert.equal(code, 1);
-  assert.deepEqual(messages, ["Usage: daytona-snapshot.ts [--verify]"]);
+  assert.deepEqual(messages, [
+    "Usage: daytona-snapshot.ts [--verify|--desktop]",
+  ]);
+});
+
+test("desktop snapshot provisioning is explicit and derives from the unchanged pinned image", async () => {
+  const { createDaytonaCopilotImage } = await import("./image");
+  const base = createDaytonaCopilotImage().dockerfile;
+  const name = "coven-agents-copilot-4";
+  const messages: string[] = [];
+  const calls: string[] = [];
+  const run = (snapshot: string, approved?: string) =>
+    runDaytonaSnapshot(
+      {
+        DAYTONA_API_KEY: "test-api-key",
+        DAYTONA_SNAPSHOT: snapshot,
+        DESKTOP_SNAPSHOT: approved,
+        NODE_ENV: "test",
+      },
+      {
+        error: (message) => messages.push(message),
+        log: (message) => messages.push(message),
+      },
+      ["--desktop"],
+      {
+        create: ({ image, resources }) => {
+          calls.push("create");
+          assert.deepEqual(resources, { cpu: 2, disk: 10, memory: 4 });
+          assert.ok(image.dockerfile.startsWith(base));
+          assert.equal(image.contextList.length, 0);
+          assert.match(
+            image.dockerfile,
+            /xvfb xfce4 xfce4-terminal x11vnc novnc websockify dbus-x11/u
+          );
+          assert.doesNotMatch(
+            image.dockerfile,
+            /EXPOSE|ENTRYPOINT|PASSWORD|TOKEN|SECRET|COPY|ADD |ENV /u
+          );
+          return Promise.resolve({ name, state: "active" });
+        },
+        get: (id) => {
+          calls.push("get");
+          return calls.length === 1
+            ? Promise.reject({ statusCode: 404 })
+            : Promise.resolve({
+                cpu: 2,
+                disk: 10,
+                mem: 4,
+                name: id,
+                state: "active",
+              });
+        },
+      }
+    );
+  assert.equal(await run(name), 1);
+  assert.equal(await run(name, "coven-agents-copilot-5"), 1);
+  const old = "coven-agents-copilot-3";
+  assert.equal(await run(old, old), 1);
+  assert.equal(calls.length, 0);
+  assert.equal(await run(name, name), 0, messages.join(" "));
+  assert.deepEqual(calls, ["get", "create", "get"]);
 });

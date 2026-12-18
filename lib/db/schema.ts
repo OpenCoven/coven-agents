@@ -753,6 +753,12 @@ export const runnerAgent = pgTable(
     createdAt: timestamp("createdAt").notNull().defaultNow(),
     daytonaSandboxId: text("daytonaSandboxId"),
     description: varchar("description", { length: 240 }).notNull().default(""),
+    desktopState: varchar("desktopState", {
+      enum: ["fresh", "ineligible", "reserved"],
+      length: 16,
+    })
+      .notNull()
+      .default("fresh"),
     familiarId: varchar("familiarId", {
       enum: [
         "auto",
@@ -828,6 +834,10 @@ export const runnerAgent = pgTable(
     }),
   },
   (table) => [
+    check(
+      "RunnerAgent_desktopState_valid",
+      sql`${table.desktopState} in ('fresh', 'ineligible', 'reserved')`
+    ),
     unique("RunnerAgent_pinnedSandboxId_key").on(table.pinnedSandboxId),
     check(
       "RunnerAgent_pinnedSandbox_valid",

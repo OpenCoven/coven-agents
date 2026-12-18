@@ -16,7 +16,12 @@ import {
   daytonaSandboxLabels,
   daytonaSandboxName,
 } from "@/lib/runner/daytona/names";
-import { assertDaytonaCredentialBoundary } from "@/lib/runner/daytona/sandbox";
+import {
+  assertDaytonaCredentialBoundary,
+  boundSandboxPolicyMatches,
+  type DaytonaSandboxConfiguration,
+  daytonaSandboxConfigurationIdentity,
+} from "@/lib/runner/daytona/sandbox";
 import {
   isCanonicalUuid,
   type SubscriberSession,
@@ -33,24 +38,27 @@ type Agent = Pick<
   | "sandboxLifecycle"
   | "sandboxTrust"
   | "daytonaSandboxId"
+  | "desktopState"
+  | "warmStatus"
   | "pinnedSandboxId"
   | "pinnedSandboxGeneration"
->;
+> & { busy: boolean };
 
-type Sandbox = {
+type Sandbox = Parameters<typeof boundSandboxPolicyMatches>[0] & {
   id: string;
   name: string;
-  labels: Record<string, string>;
   public: boolean;
   state?: string;
+  desiredState?: string;
   computerUse: { getStatus: () => Promise<{ status?: string }> };
   getSignedPreviewUrl: (
     port: number,
     seconds: number
-  ) => Promise<{ url: string }>;
+  ) => Promise<{ url: string; sandboxId?: string; port?: number }>;
 };
 
 export type DesktopDependencies = {
+  runnerPolicy: DaytonaSandboxConfiguration;
   verify: WorkOSAccessTokenVerifier;
   user: (id: string) => Promise<WorkOSUserResult>;
   sessionExpiry: (userId: string, sessionId: string) => Promise<number>;
@@ -102,8 +110,10 @@ export function sameDesktop(a: DesktopLease, b: DesktopLease) {
 const sessions = z.object({
   data: z.array(
     z.object({
-      expires_at: z.string(),
+      ended_at: z.unknown().optional(),
+      expires_at: z.iso.datetime({ offset: true }),
       id: z.string(),
+      impersonator: z.unknown().optional(),
       status: z.string(),
       user_id: z.string(),
     })
@@ -136,6 +146,8 @@ export async function workOSSessionExpiry(
       (row) =>
         row.id === sessionId &&
         row.user_id === userId &&
+        (row.ended_at === null || row.ended_at === undefined) &&
+        (row.impersonator === null || row.impersonator === undefined) &&
         row.status === "active"
     );
   return session ? Date.parse(session.expires_at) : 0;
@@ -147,13 +159,15 @@ async function inspect(
   agent: Agent
 ) {
   if (
+    agent.desktopState !== "reserved" ||
+    agent.warmStatus !== "ready" ||
+    agent.busy !== false ||
     agent.tenant !== tenant ||
     !agent.daytonaSandboxId ||
     agent.sandboxTrust !== "unrestricted" ||
     agent.sandboxLifecycle !== "ready" ||
-    (agent.pinnedSandboxId !== null &&
-      (agent.daytonaSandboxId !== agent.pinnedSandboxId ||
-        agent.sandboxGeneration !== agent.pinnedSandboxGeneration))
+    agent.daytonaSandboxId !== agent.pinnedSandboxId ||
+    agent.sandboxGeneration !== agent.pinnedSandboxGeneration
   ) {
     return { status: "unavailable" } as const;
   }
@@ -179,9 +193,26 @@ async function inspect(
     case "paused":
       return { status: "sleeping" } as const;
     case "starting":
+    case "resuming":
+    case "creating":
     case "restoring":
       return { status: "starting" } as const;
     case "started":
+      if (sandbox.desiredState && sandbox.desiredState !== "started") {
+        return { status: "unavailable" } as const;
+      }
+      if (sandbox.snapshot !== deps.runnerPolicy.snapshotName) {
+        return {
+          status: sandbox.snapshot ? "headless" : "unavailable",
+        } as const;
+      }
+      if (
+        !boundSandboxPolicyMatches(sandbox, deps.runnerPolicy) ||
+        daytonaSandboxConfigurationIdentity(sandbox, deps.runnerPolicy) !==
+          "current"
+      ) {
+        return { status: "unavailable" } as const;
+      }
       // Metadata only. Toolbox requests may refresh the inactivity clock.
       return { sandbox, status: "ready" } as const;
     default:
@@ -379,7 +410,7 @@ export class DesktopAccess {
     if (!current) {
       const { status } = await sandbox.computerUse.getStatus();
       if (status !== "running" && status !== "active") {
-        throw new Refusal(403);
+        throw new Refusal(409);
       }
     }
     if (Date.now() >= deadline) {
@@ -395,6 +426,9 @@ export class DesktopAccess {
 
 export async function preview(sandbox: Sandbox, domain: string) {
   const signed = await sandbox.getSignedPreviewUrl(DAYTONA_NOVNC_PORT, 30);
+  if (signed.sandboxId !== sandbox.id || signed.port !== DAYTONA_NOVNC_PORT) {
+    throw new Refusal(503);
+  }
   const url = new URL(signed.url);
   const [label] = url.hostname.split(".");
   if (

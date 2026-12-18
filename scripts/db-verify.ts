@@ -24,6 +24,7 @@ export async function runDatabaseVerification(
           "--conditions=react-server",
           "--test",
           "--test-reporter=tap",
+          "lib/db/desktop-reservation-postgres.test.ts",
           "lib/db/minute-pack-postgres.test.ts",
           "lib/db/owner-credential-postgres.test.ts",
           "lib/db/owner-credential-http-postgres.test.ts",
@@ -38,6 +39,7 @@ export async function runDatabaseVerification(
           env: {
             ...environment,
             COVEN_HERMETIC_RUNNER: "1",
+            DESKTOP_RESERVATION_TEST_URL: url,
             GITHUB_TOOL_POSTGRES_TEST_REQUIRED: "1",
             GITHUB_TOOL_POSTGRES_TEST_URL: url,
             MINUTE_PACK_POSTGRES_TEST_URL: url,

@@ -23,7 +23,10 @@ import {
   daytonaSandboxLabels,
   daytonaSandboxName,
 } from "@/lib/runner/daytona/names";
-import { DAYTONA_CREDENTIAL_BOUNDARY_VERSION } from "@/lib/runner/daytona/sandbox";
+import {
+  DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
+  daytonaSandboxConfiguration,
+} from "@/lib/runner/daytona/sandbox";
 import { tenantForUser } from "@/lib/session";
 
 async function run() {
@@ -53,6 +56,12 @@ async function run() {
     .setExpirationTime(Math.floor(until / 1000))
     .setProtectedHeader({ alg: "RS256" })
     .sign(privateKey);
+  const runnerPolicy = daytonaSandboxConfiguration({
+    DAYTONA_API_KEY: "fixture",
+    DAYTONA_DOMAIN_ALLOW_LIST: "example.invalid",
+    DAYTONA_SNAPSHOT: "coven-agents-copilot-4",
+    NODE_ENV: "test",
+  });
   const access = new DesktopAccess({
     accounts: async () => [
       {
@@ -66,33 +75,50 @@ async function run() {
       session.tenant === tenant && (!filter || filter === id)
         ? [
             {
+              busy: false,
               daytonaSandboxId: sandboxId,
+              desktopState: "reserved",
               id,
               name: "Studio",
-              pinnedSandboxGeneration: null,
-              pinnedSandboxId: null,
-              sandboxGeneration: 2,
+              pinnedSandboxGeneration: 1,
+              pinnedSandboxId: sandboxId,
+              sandboxGeneration: 1,
               sandboxLifecycle: "ready",
               sandboxTrust: "unrestricted",
               tenant,
+              warmStatus: "ready",
             },
           ]
         : [],
     permitted: (value) => value === accountId,
+    runnerPolicy,
     sandbox: async () => ({
+      ...runnerPolicy.resources,
+      autoArchiveInterval: runnerPolicy.autoArchiveInterval,
+      autoDeleteInterval: runnerPolicy.autoDeleteInterval,
+      autoPauseInterval: 0,
+      autoStopInterval: runnerPolicy.autoStopInterval,
       computerUse: { getStatus: async () => ({ status: "running" }) },
+      domainAllowList: runnerPolicy.domainAllowList,
       getSignedPreviewUrl: async () => ({
+        port: 6080,
+        sandboxId,
         url: "https://6080-opaque.preview.invalid/",
       }),
+      gpu: 0,
       id: sandboxId,
       labels: {
         ...daytonaSandboxLabels(tenant, id),
+        configurationId: runnerPolicy.configurationId ?? "",
         credentialBoundaryVersion: DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
-        sandboxGeneration: "2",
+        sandboxGeneration: "1",
       },
       name: daytonaSandboxName(tenant, id),
+      networkBlockAll: false,
       public: false,
+      snapshot: runnerPolicy.snapshotName,
       state: "started",
+      target: runnerPolicy.target,
     }),
     sessionExpiry: async () => (existsSync(revoke) ? 0 : until),
     user: async () => ({ email: "alice@example.invalid", kind: "verified" }),
