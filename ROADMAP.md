@@ -6,6 +6,10 @@ This roadmap describes delivery outcomes, gates, and evidence. GitHub issues tra
 
 Phase 0 requires current delivery issues, no `AT RISK` worktrees, a secondary-worktree count within the repository soft cap, a frozen dependency install, and current generated application artifacts. Hygiene, lint, typecheck, unit tests, and production build must pass before a later wave advances.
 
+## Subscriber desktops · 2026-12-17
+
+[Issue #353](https://github.com/OpenCoven/coven-agents/issues/353) tracks the optional [Chat desktop gateway](docs/operations/subscriber-desktops.md). The gateway is disabled by default and uses an existing private desktop. Keep hosted access pending until the staging operator verifies WorkOS sign-in, subscription enforcement, account isolation and revocation on a running graphical desktop. The Phase 0 and release gates remain unchanged.
+
 ## Delivery checkpoint — 2026-11-25
 
 Merged repository work is on main `b5fba6d625e75401022e2c5bbff479a0d7f5fc72`. #320/#299, #330/#328 and #327/#326 have landed repository acceptance. GitHub issues remain the task and acceptance authority. Detailed inspection #324 has landed. Castles acceptance, installed target versions and deployment remain separate gates. Keep Phase 0 until the exact promoted source passes its required gates and the shared-worktree and release blockers are resolved.

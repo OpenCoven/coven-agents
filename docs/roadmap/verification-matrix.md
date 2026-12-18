@@ -1,5 +1,9 @@
 # Verification matrix
 
+## Subscriber desktops · 2026-12-17
+
+The Rust client from [Chat #1006](https://github.com/OpenCoven/chat/pull/1006) at `d51b77ce8f08784d680d49dcfee4d4d915cf5a07` and Node gateway from [#354](https://github.com/OpenCoven/coven-agents/pull/354) at `16f360b26f5b8ed4375889183d4fdeb271ddab32` passed the loopback test with a synthetic identity and provider. The test checked machine listing, single-use grants, RFB greeting, binary traffic, renewal and disconnect after simulated revocation. The [staging procedure](../operations/subscriber-desktops.md#verify-and-roll-back) still requires authorized test accounts, hosted database access and a private graphical desktop. Record live results on [#353](https://github.com/OpenCoven/coven-agents/issues/353).
+
 ## Landed delivery correction — 2026-11-25
 
 The November 25 baseline was `410bb088263946e72f12e2b0ced322fd6a48ce54`. PR #330 landed at `00b2e70c012a65ff040b1bb315a5b92e784f46d0` and #328 is closed after [landed source acceptance](https://github.com/OpenCoven/coven-agents/issues/328#issuecomment-7159507583); PR #327 landed at `410bb088263946e72f12e2b0ced322fd6a48ce54` and #326 is closed after [landed HTTP, PostgreSQL and migration acceptance](https://github.com/OpenCoven/coven-agents/issues/326#issuecomment-7159565113). Together with #320/#299, all three primary repository closure candidates are complete. The November 25 refresh reported seven open issues and nine open PRs, compared with the original eleven issues and twelve PRs. Counts include separately owned contributions and are not a closure quota.

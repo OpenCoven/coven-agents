@@ -156,6 +156,21 @@ export async function getUser(email: string): Promise<User[]> {
   }
 }
 
+// A second match is sufficient to refuse ambiguous identity. Check local
+// verification after matching so even an unverified duplicate blocks access.
+export function findDesktopAccountsByEmail(email: string) {
+  return db
+    .select({
+      authVersion: user.authVersion,
+      emailVerified: user.emailVerified,
+      id: user.id,
+      subscribedUntil: user.subscribedUntil,
+    })
+    .from(user)
+    .where(emailMatches(normalizeEmail(email)))
+    .limit(2);
+}
+
 export async function findSubscriptionOverrideUserByEmail(
   email: string
 ): Promise<{

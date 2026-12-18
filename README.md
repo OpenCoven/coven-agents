@@ -128,6 +128,10 @@ pnpm daytona:snapshot
 
 The runner supports GitHub Copilot CLI, Codex CLI and Claude CLI. Codex and Claude require the new pinned snapshot generation and an explicitly authorized unrestricted sandbox run; unsupported restricted modes refuse. See the [CLI operations guide](docs/operations/codex-claude-cli.md) for credential formats, event handling, cleanup and the separate deployment/live-qualification gates.
 
+## Chat desktop access
+
+The optional [subscriber desktop gateway](docs/operations/subscriber-desktops.md) connects Chat to existing private Daytona desktops. It runs separately from the web app and requires explicit account rollout, a current paid subscription, WorkOS and an active desktop. The default runner snapshot is headless.
+
 ## WorkOS login and waitlist
 
 Use WorkOS AuthKit to collect signup requests before allowing registration.

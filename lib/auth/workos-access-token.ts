@@ -102,7 +102,11 @@ function isTokenFault(error: unknown): boolean {
  */
 export function createWorkOSAccessTokenVerifier(
   configuration: WorkOSTokenConfiguration,
-  options: Readonly<{ keys?: JWTVerifyGetKey; now?: () => Date }> = {}
+  options: Readonly<{
+    issuerMode?: "client" | "legacy";
+    keys?: JWTVerifyGetKey;
+    now?: () => Date;
+  }> = {}
 ): WorkOSAccessTokenVerifier {
   const keys =
     options.keys ??
@@ -120,7 +124,10 @@ export function createWorkOSAccessTokenVerifier(
         algorithms: ["RS256"],
         clockTolerance: CLOCK_TOLERANCE_SECONDS,
         currentDate: options.now?.(),
-        issuer: [WORKOS_ISSUER, `${WORKOS_ISSUER}/`],
+        issuer:
+          options.issuerMode === "client"
+            ? `${WORKOS_ISSUER}/user_management/${configuration.clientId}`
+            : [WORKOS_ISSUER, `${WORKOS_ISSUER}/`],
         requiredClaims: ["client_id", "exp", "iat", "sid", "sub"],
       }));
     } catch (error) {
