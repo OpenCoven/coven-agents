@@ -18,6 +18,15 @@ export type WorkOSOwnerAccount = Readonly<{
   subscribedUntil?: Date | null;
 }>;
 
+// Both bearer endpoints use the same identity rule. Campaign access and
+// desktop eligibility remain separate decisions after identity is resolved.
+export function uniqueVerifiedOwner(accounts: readonly WorkOSOwnerAccount[]) {
+  const [account] = accounts;
+  return accounts.length === 1 && account?.emailVerified === true
+    ? account
+    : null;
+}
+
 export type WorkOSOwnerAuthentication =
   | Readonly<{ kind: "authenticated"; session: SessionLike }>
   | Readonly<{ kind: "unauthorized" | "unavailable" }>;
@@ -88,8 +97,8 @@ export async function authenticateWorkOSOwner(
   } catch {
     return { kind: "unavailable" };
   }
-  const [account] = accounts;
-  if (accounts.length !== 1 || !account || account.emailVerified !== true) {
+  const account = uniqueVerifiedOwner(accounts);
+  if (!account) {
     return { kind: "unauthorized" };
   }
   return {

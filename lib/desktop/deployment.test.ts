@@ -48,6 +48,10 @@ test("explicit deployment requires a graphical runner profile, verified database
     { DAYTONA_OTEL_ENABLED: "true" },
     { NODE_TLS_REJECT_UNAUTHORIZED: "0" },
     { POSTGRES_URL: "postgres://example@db.invalid/example?sslmode=require" },
+    {
+      POSTGRES_URL:
+        "postgres://example@db.invalid/example?sslmode=verify-full&ssl=false",
+    },
   ]) {
     assert.throws(() => desktopConfiguration({ ...env, ...overrides }));
   }

@@ -25,11 +25,13 @@ import {
   daytonaSandboxConfiguration,
 } from "@/lib/runner/daytona/sandbox";
 import { tenantForUser } from "@/lib/session";
+import { disposableDatabase } from "./cloud-database";
 import { localIdentity, subscriber, users } from "./cloud-identity";
 
 const lifetime = 12 * 60 * 60 * 1000;
 const status = {
   busy: "started",
+  generation: "started",
   headless: "started",
   inactive: "started",
   ready: "started",
@@ -117,10 +119,11 @@ function publish(path: string, text: string) {
 }
 
 async function run() {
-  const [flag, directory] = process.argv.slice(2);
+  const [flag, directory, mode] = process.argv.slice(2);
+  const database = mode === "--database";
   if (
     flag !== "--local-qualification" ||
-    process.argv.length !== 4 ||
+    process.argv.length !== (database ? 5 : 4) ||
     process.env.NODE_ENV === "production" ||
     !isAbsolute(directory)
   ) {
@@ -141,15 +144,23 @@ async function run() {
   if ([ready, keyFile, command, stats].some((file) => existsSync(file))) {
     throw new Error("Fresh directory required");
   }
-  const { port, path } = desktop.parse(
-    JSON.parse(read(join(directory, "desktop.json")))
-  );
+  const endpoint = (file: string) =>
+    desktop.parse(JSON.parse(read(join(directory, file))));
+  const first = endpoint("desktop.json");
+  const second = database ? endpoint("lab.json") : undefined;
+  if (database) {
+    process.env.DESKTOP_ENABLED = "1";
+  }
+  const db = database ? await disposableDatabase() : undefined;
   const until = Date.now() + lifetime;
   const browserKey = randomBytes(32).toString("base64url");
   const identity = await localIdentity(until, browserKey);
-  const tenant = tenantForUser(subscriber.account);
-  const id = randomUUID();
-  const sandboxId = randomUUID();
+  const studio = db?.studio ?? {
+    id: randomUUID(),
+    sandboxId: randomUUID(),
+    tenant: tenantForUser(subscriber.account),
+  };
+
   let subscribed = true;
   let state: keyof typeof status = "ready";
   const runnerPolicy = daytonaSandboxConfiguration({
@@ -159,43 +170,50 @@ async function run() {
     NODE_ENV: "test",
   });
   const access = new ObservedAccess({
-    accounts: (email) =>
-      Promise.resolve(
-        users
-          .filter((u) => u.email === email)
-          .map((u) => ({
-            authVersion: 1,
-            emailVerified: true,
-            id: u.account,
-            subscribedUntil:
-              u === subscriber && subscribed ? new Date(until) : null,
-          }))
-      ),
-    agents: (owner, filter) =>
-      Promise.resolve(
-        owner.tenant === tenant && (!filter || filter === id)
-          ? [
-              {
-                busy: state === "busy",
-                daytonaSandboxId: sandboxId,
-                desktopState: "reserved",
-                id,
-                name: "Studio",
-                pinnedSandboxGeneration: 1,
-                pinnedSandboxId: sandboxId,
-                sandboxGeneration: 1,
-                sandboxLifecycle: "ready",
-                sandboxTrust: "unrestricted",
-                tenant,
-                warmStatus: "ready",
-              },
-            ]
-          : []
-      ),
+    ...(db?.desktopReaders ?? {
+      accounts: (email) =>
+        Promise.resolve(
+          users
+            .filter((u) => u.email === email)
+            .map((u) => ({
+              authVersion: 1,
+              emailVerified: true,
+              id: u.account,
+              subscribedUntil:
+                u === subscriber && subscribed ? new Date(until) : null,
+            }))
+        ),
+      agents: (owner, filter) =>
+        Promise.resolve(
+          owner.tenant === studio.tenant && (!filter || filter === studio.id)
+            ? [
+                {
+                  busy: state === "busy",
+                  daytonaSandboxId: studio.sandboxId,
+                  desktopState: "reserved",
+                  id: studio.id,
+                  name: "Studio",
+                  pinnedSandboxGeneration: 1,
+                  pinnedSandboxId: studio.sandboxId,
+                  sandboxGeneration: 1,
+                  sandboxLifecycle: "ready",
+                  sandboxTrust: "unrestricted",
+                  tenant: studio.tenant,
+                  warmStatus: "ready",
+                },
+              ]
+            : []
+        ),
+    }),
     permitted: (account) => users.some((u) => u.account === account),
     runnerPolicy,
-    sandbox: () =>
-      Promise.resolve({
+    sandbox: (requested) => {
+      const target = requested === studio.sandboxId ? studio : db?.lab;
+      if (!target || target.sandboxId !== requested) {
+        throw new Error("Unexpected binding");
+      }
+      const { tenant, id, sandboxId } = target;
+      return Promise.resolve({
         ...runnerPolicy.resources,
         autoArchiveInterval: runnerPolicy.autoArchiveInterval,
         autoDeleteInterval: runnerPolicy.autoDeleteInterval,
@@ -212,7 +230,10 @@ async function run() {
           Promise.resolve({
             port: 6080,
             sandboxId,
-            url: "https://6080-opaque.preview.invalid/",
+            url:
+              target === studio
+                ? "https://6080-studio.preview.invalid/"
+                : "https://6080-lab.preview.invalid/",
           }),
         gpu: 0,
         id: sandboxId,
@@ -220,7 +241,7 @@ async function run() {
           ...daytonaSandboxLabels(tenant, id),
           configurationId: runnerPolicy.configurationId ?? "",
           credentialBoundaryVersion: DAYTONA_CREDENTIAL_BOUNDARY_VERSION,
-          sandboxGeneration: "1",
+          sandboxGeneration: state === "generation" ? "2" : "1",
         },
         name: daytonaSandboxName(tenant, id),
         networkBlockAll: false,
@@ -228,14 +249,24 @@ async function run() {
         snapshot: state === "headless" ? "coven-agents-copilot-3" : snapshot,
         state: status[state],
         target: runnerPolicy.target,
-      }),
+      });
+    },
     sessionExpiry: identity.sessionExpiry,
     user: identity.user,
     verify: identity.verify,
   });
-  const gateway = desktopGateway(access, "preview.invalid", () =>
-    connect(`ws://127.0.0.1:${port}${path}`)
-  );
+  const gateway = desktopGateway(access, "preview.invalid", (url) => {
+    const destination =
+      url.hostname === "6080-studio.preview.invalid"
+        ? first
+        : url.hostname === "6080-lab.preview.invalid"
+          ? second
+          : undefined;
+    if (!destination) {
+      throw new Error("Unknown desktop");
+    }
+    return connect(`ws://127.0.0.1:${destination.port}${destination.path}`);
+  });
   const server = createServer(
     {
       cert: read(join(directory, "cert.pem"), false),
@@ -270,7 +301,35 @@ async function run() {
     throw new Error("Missing listener");
   }
 
-  function apply(action: string) {
+  async function apply(action: string) {
+    if (db && action === "busy") {
+      await db.apply("busy");
+    }
+    if (
+      db &&
+      state === "busy" &&
+      Object.hasOwn(status, action) &&
+      action !== "busy"
+    ) {
+      await db.apply("idle");
+    }
+    if (
+      db &&
+      [
+        "expire",
+        "restore",
+        "outage",
+        "recover",
+        "deny",
+        "allow",
+        "excess",
+        "restrict",
+      ].includes(action)
+    ) {
+      await db.apply(action);
+      counters.commands += 1;
+      return;
+    }
     switch (action) {
       case "revoke":
         identity.revoke();
@@ -298,6 +357,7 @@ async function run() {
   function record() {
     const now = JSON.stringify({
       ...identity.stats,
+      migrations: db?.migrations,
       ...counters,
       activeStreams: streams.size,
     });
@@ -315,14 +375,21 @@ async function run() {
     streams.clear();
     record();
   });
-  const stop = () => process.exit(0);
+  async function stop() {
+    server.close();
+    for (const socket of streams) {
+      socket.terminate();
+    }
+    await db?.close();
+    process.exit(0);
+  }
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   setTimeout(stop, lifetime);
-  setInterval(() => {
+  async function poll() {
     const pending = existsSync(command);
     if (pending) {
-      apply(
+      await apply(
         z.strictObject({ action: z.string() }).parse(JSON.parse(read(command)))
           .action
       );
@@ -331,7 +398,9 @@ async function run() {
     if (pending) {
       rmSync(command);
     }
-  }, 200);
+    setTimeout(poll, 200);
+  }
+  setTimeout(poll, 200);
   record();
   writeFileSync(keyFile, browserKey, { flag: "wx", mode: 0o600 });
   publish(ready, JSON.stringify({ port: address.port }));

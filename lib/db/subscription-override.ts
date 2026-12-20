@@ -13,12 +13,14 @@ export function subscriptionOverrideWriteFenceWhere(input: {
   expectedSubscribedUntil: Date | null;
   userId: string;
 }): SQL<unknown> {
+  // Raw SQL interpolation bypasses Drizzle's timestamp encoder. postgres.js
+  // needs a wire value even when the previous grant is still active.
   return and(
     eq(user.id, input.userId),
     eq(user.authVersion, input.expectedAuthVersion),
-    sql`${user.billingPeriodStart} is not distinct from ${input.expectedBillingPeriodStart}`,
-    sql`${user.subscribedUntil} is not distinct from ${input.expectedSubscribedUntil}`,
+    sql`${user.billingPeriodStart} is not distinct from ${sql.param(input.expectedBillingPeriodStart, user.billingPeriodStart)}`,
+    sql`${user.subscribedUntil} is not distinct from ${sql.param(input.expectedSubscribedUntil, user.subscribedUntil)}`,
     sql`${user.subscriptionOverrideAction} is not distinct from ${input.expectedSubscriptionOverrideAction}`,
-    sql`${user.subscriptionOverrideAt} is not distinct from ${input.expectedSubscriptionOverrideAt}`
+    sql`${user.subscriptionOverrideAt} is not distinct from ${sql.param(input.expectedSubscriptionOverrideAt, user.subscriptionOverrideAt)}`
   ) as SQL<unknown>;
 }

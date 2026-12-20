@@ -424,7 +424,7 @@ async function loopback(t: TestContext) {
     new WebSocket(`ws://${origin}/stream`, {
       headers: { authorization: `Bearer ${grant}` },
     });
-  return { ...f, api, open, upstream };
+  return { ...f, api, open, server, upstream };
 }
 
 test("HTTP surface strips provider data, rejects extra fields and never accepts cookies", async (t) => {
@@ -692,4 +692,68 @@ test("even a valid signed URL needs the exact provider sandbox ID and numeric po
       )
     )
   );
+});
+
+test("drain blocks new admissions, expires upgraded sockets and releases both peers", async (t) => {
+  const { issue, server, open, upstream } = await loopback(t);
+  const connected = once(upstream, "connection");
+  const socket = open((await issue()).grant);
+  await once(socket, "open");
+  const [peer] = await connected;
+  const closed = Promise.all([once(peer, "close"), once(socket, "close")]);
+  assert.deepEqual(server.metrics(), {
+    active: 1,
+    draining: false,
+    opened: 1,
+    pending: 0,
+    refusals: 0,
+    requests: 0,
+  });
+  const drained = server.drain(100);
+  assert.ok(server.metrics().draining);
+  assert.equal(server.listening, false);
+  assert.equal(socket.readyState, WebSocket.OPEN);
+  await Promise.all([closed, drained]);
+  assert.equal(server.metrics().active, 0);
+});
+
+test("drain during authorization never opens the provider socket", async (t) => {
+  const { deps, issue, open, server, upstream } = await loopback(t);
+  const { grant } = await issue();
+  const admitted = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<number>();
+  deps.sessionExpiry = () => {
+    admitted.resolve();
+    return held.promise;
+  };
+  const refused = assert.rejects(once(open(grant), "open"), /503/u);
+  await admitted.promise;
+  assert.equal(server.metrics().pending, 1);
+  const drained = server.drain();
+  held.resolve(Date.now() + 60_000);
+  await Promise.all([refused, drained]);
+  assert.equal(upstream.clients.size, 0);
+  assert.equal(server.metrics().opened, 0);
+  assert.equal(server.metrics().pending, 0);
+});
+
+test("shutdown bounds a stalled authorization even if the provider never settles", {
+  timeout: 3000,
+}, async (t) => {
+  const { deps, issue, open, server } = await loopback(t);
+  const { grant } = await issue();
+  const admitted = Promise.withResolvers<void>();
+  deps.sessionExpiry = () => {
+    admitted.resolve();
+    return Promise.withResolvers<number>().promise;
+  };
+  const refused = assert.rejects(
+    once(open(grant), "open"),
+    /hang up|reset|closed/iu
+  );
+  await admitted.promise;
+  await server.drain(25);
+  await refused;
+  assert.equal(server.metrics().pending, 0);
+  assert.equal(server.metrics().opened, 0);
 });

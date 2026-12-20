@@ -6,6 +6,7 @@ import {
   type ServerResponse,
   STATUS_CODES,
 } from "node:http";
+import type { Duplex } from "node:stream";
 import WebSocket, { type RawData, WebSocketServer } from "ws";
 import { z } from "zod";
 import {
@@ -207,6 +208,11 @@ export function desktopGateway(
   connect = connectPreview,
   checkMs = 10_000
 ) {
+  let draining = false;
+  let requests = 0;
+  let refusals = 0;
+  let opened = 0;
+  const pending = new Set<Duplex>();
   const streams = new WebSocketServer({
     maxPayload: MAX_MESSAGE,
     noServer: true,
@@ -215,8 +221,22 @@ export function desktopGateway(
   const server = createServer(
     { headersTimeout: 5000, requestTimeout: 10_000 },
     (request, response) => {
+      requests += 1;
+      response.on("finish", () => {
+        if (response.statusCode >= 400) {
+          refusals += 1;
+        }
+      });
+      if (draining) {
+        reply(response, 503, { error: "desktop_unavailable" });
+        return;
+      }
       handle(request, access)
-        .then((data) => reply(response, 200, data))
+        .then((data) =>
+          draining
+            ? reply(response, 503, { error: "desktop_unavailable" })
+            : reply(response, 200, data)
+        )
         .catch((error) =>
           reply(response, error instanceof Refusal ? error.status : 503, {
             error: "desktop_unavailable",
@@ -227,6 +247,12 @@ export function desktopGateway(
   server.maxConnections = 128;
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => socket.destroy());
+    if (draining || pending.size + streams.clients.size >= 64) {
+      socket.end(
+        "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"
+      );
+      return;
+    }
     const grant = /^Bearer ([\w-]{43})$/u.exec(
       request.headers.authorization ?? ""
     )?.[1];
@@ -251,8 +277,20 @@ export function desktopGateway(
         );
       }
     };
-    const timeout = setTimeout(reject, checkMs * 2);
+    pending.add(socket);
+    const timeout = setTimeout(() => {
+      release();
+      reject();
+    }, checkMs * 2);
+    function release() {
+      clearTimeout(timeout);
+      pending.delete(socket);
+      socket.off("close", release);
+    }
+    socket.once("close", release);
     const stale = (lease: DesktopLease) =>
+      draining ||
+      !pending.has(socket) ||
       socket.destroyed ||
       socket.writableEnded ||
       Date.now() >= Math.min(staleAt, lease.deadline);
@@ -268,6 +306,7 @@ export function desktopGateway(
         }
         streams.handleUpgrade(request, socket, head, (client) => {
           try {
+            opened += 1;
             relay(client, connect(url), access, lease, checkMs, authorizedAt);
           } catch {
             client.terminate();
@@ -275,7 +314,39 @@ export function desktopGateway(
         });
       })
       .catch((error) => reject(error instanceof Refusal ? error.status : 503))
-      .finally(() => clearTimeout(timeout));
+      .finally(release);
   });
-  return server;
+  function metrics() {
+    return {
+      active: streams.clients.size,
+      draining,
+      opened,
+      pending: pending.size,
+      refusals,
+      requests,
+    };
+  }
+  // closeAllConnections excludes upgraded sockets. Keep rechecking their
+  // leases while the supervisor allows existing viewers to disconnect.
+  function drain(graceMs = 5000) {
+    draining = true;
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        for (const socket of pending) {
+          socket.destroy();
+        }
+        pending.clear();
+        for (const client of streams.clients) {
+          client.terminate();
+        }
+        server.closeAllConnections();
+        resolve();
+      }, graceMs);
+      server.close(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+  return Object.assign(server, { drain, metrics });
 }

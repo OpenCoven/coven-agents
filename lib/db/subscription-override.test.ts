@@ -25,6 +25,21 @@ test("subscription overrides lock exactly the selected User and fence their writ
   assert.match(locked.sql, /where "User"\."id" = \$1 limit \$2 for update/u);
   assert.deepEqual(locked.params, [USER_ID, 1]);
 
+  const first = new QueryBuilder()
+    .select()
+    .from(user)
+    .where(
+      subscriptionOverrideWriteFenceWhere({
+        expectedAuthVersion: 0,
+        expectedBillingPeriodStart: null,
+        expectedSubscribedUntil: null,
+        expectedSubscriptionOverrideAction: null,
+        expectedSubscriptionOverrideAt: null,
+        userId: USER_ID,
+      })
+    )
+    .toSQL();
+  assert.deepEqual(first.params, [USER_ID, 0, null, null, null, null]);
   const fenced = new QueryBuilder()
     .select()
     .from(user)
@@ -33,8 +48,8 @@ test("subscription overrides lock exactly the selected User and fence their writ
         expectedAuthVersion: 4,
         expectedBillingPeriodStart: new Date("2026-08-01T00:00:00.000Z"),
         expectedSubscribedUntil: new Date("2026-09-01T00:00:00.000Z"),
-        expectedSubscriptionOverrideAction: null,
-        expectedSubscriptionOverrideAt: null,
+        expectedSubscriptionOverrideAction: "grant",
+        expectedSubscriptionOverrideAt: new Date("2026-08-01T00:00:00.123Z"),
         userId: USER_ID,
       })
     )
@@ -46,10 +61,10 @@ test("subscription overrides lock exactly the selected User and fence their writ
   assert.deepEqual(fenced.params, [
     USER_ID,
     4,
-    new Date("2026-08-01T00:00:00.000Z"),
-    new Date("2026-09-01T00:00:00.000Z"),
-    null,
-    null,
+    "2026-08-01T00:00:00.000Z",
+    "2026-09-01T00:00:00.000Z",
+    "grant",
+    "2026-08-01T00:00:00.123Z",
   ]);
 });
 
