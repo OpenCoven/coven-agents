@@ -1,6 +1,25 @@
 # Verification matrix
 
-## Subscriber desktops · 2026-12-18
+## Subscriber desktops · 2026-12-21
+
+[Agents #361](https://github.com/OpenCoven/coven-agents/pull/361) and [Chat #1035](https://github.com/OpenCoven/chat/pull/1035) passed the isolated [subscriber desktop qualification](https://github.com/OpenCoven/coven-agents/issues/360). The measured source revisions were Agents `c3bf49596e4ef04cabda122bf827ef0003f89e09` and Chat `772db00c5726e5bf48ddbaaae0d5c9d436980c76`. The corresponding merges were `a60240f706c82be1f81bdfb8fd82863cbdf03c8b` and `ff510f9ea839ddc9cc0ad6e9fcd9ca7bf5ac7365`.
+
+Use the [database and service checks](../operations/subscriber-desktops.md#disposable-database-and-service-checks) to exercise effective reader privileges, readiness, shutdown, restart and denial of stale grants. For the complete graphical run, prepare clean sibling checkouts according to the [macOS guide](https://github.com/OpenCoven/chat/blob/ff510f9ea839ddc9cc0ad6e9fcd9ca7bf5ac7365/docs/remote-screens.md#local-graphical-rehearsal-on-macos). From Chat, run `caffeinate -di node scripts/cloud-qualification/run.mjs ../coven-agents 14400`. Keep the Mac awake and available. The command removes the disposable environment and retains synthetic screenshots and aggregate measurements locally.
+
+The native app used browser return, a disposable Keychain, all 54 PostgreSQL migrations and the restricted gateway reader. Two eligible accounts saw distinct X11 desktops. Accounts without a subscription or with revoked access received no machines. The app verified blocked input in view-only mode and visible keyboard and pointer responses after control was enabled. WorkOS and Daytona responses were synthetic.
+
+| Check | Observed on macOS |
+| --- | --- |
+| Viewing after excluding layout transitions | 14,400.653 seconds with one stream, 92 refreshes and 92 renewals |
+| Timecode | 137,225 changes and a 5.409-second maximum gap |
+| Subscription loss and session revocation | Closed in 10.563 and 10.676 seconds respectively |
+| Machine generation change and database login loss | Closed in 10.051 and 9.755 seconds respectively |
+| Matched reconnects | 30 of 30 view-only, 739 ms median to visible, zero prior viewer canvases retained |
+| Logout | No active streams or test Keychain entry |
+
+WebKit resident memory rose 110.98 MiB in the first hour and finished 28.03 MiB above baseline after four hours. The separate reconnect and collection test left 216.89 MiB resident after logout. Earlier attempts stopped on stalled traffic, a folded inspector, an unclassified interruption and an 8.724-second frame gap during heavy host load. The passing run used the original eight-second frame and sampling limits. Performance under sustained host contention remains uncertain.
+
+Keep [hosted acceptance](https://github.com/OpenCoven/coven-agents/issues/353) open for authorized WorkOS sign-in, subscription and machine checks, actual Daytona rendering and revocation through the staging ingress. The isolated run did not deploy the gateway or start provider resources.
 
 For [#356](https://github.com/OpenCoven/coven-agents/issues/356), run `corepack pnpm exec tsx --test scripts/cloud-qualification.test.ts` for the isolated browser protocol and gateway checks. Use the [Chat rehearsal](https://github.com/OpenCoven/chat/issues/1014) for a graphical session through that gateway. The local tests supply their own identities, entitlements and provider data. Run `corepack pnpm db:verify` against disposable PostgreSQL to check prewarming, reservation, exclusion from execution and decommissioning with the simulated provider. The readiness probe checks schema access without reading subscriber rows. Neither test nor probe establishes hosted acceptance. Verify the exact profile, access policy, WebSocket proxy, browser login and revocation separately in authorized staging.
 

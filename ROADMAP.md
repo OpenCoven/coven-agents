@@ -6,7 +6,9 @@ This roadmap describes delivery outcomes, gates, and evidence. GitHub issues tra
 
 Phase 0 requires current delivery issues, no `AT RISK` worktrees, a secondary-worktree count within the repository soft cap, a frozen dependency install, and current generated application artifacts. Hygiene, lint, typecheck, unit tests, and production build must pass before a later wave advances.
 
-## Subscriber desktops · 2026-12-18
+## Subscriber desktops · 2026-12-21
+
+[Issue #360](https://github.com/OpenCoven/coven-agents/issues/360) verified the restricted PostgreSQL reader, account isolation, two graphical desktops, four hours of viewing and 30 reconnects in the native Chat application. See the [verification matrix](docs/roadmap/verification-matrix.md) for the tested revisions, repeat procedure and limitations. WorkOS and Daytona were simulated. The staging and release gates remain open.
 
 [Issue #353](https://github.com/OpenCoven/coven-agents/issues/353) tracks the optional [Chat desktop gateway](docs/operations/subscriber-desktops.md). The gateway is disabled by default and uses an existing private desktop. [Issue #356](https://github.com/OpenCoven/coven-agents/issues/356) adds a separate graphical snapshot procedure, deployment probes and an offline rehearsal with Chat. Migration 0053 makes a desktop reservation permanent until decommissioning. Only a new, prewarmed and pinned agent without prior work or credentials can qualify. Use a dedicated project and pause admissions during setup. Keep hosted access pending until the staging operator verifies WorkOS sign-in, subscription enforcement, account isolation and revocation on a running graphical desktop. The Phase 0 and release gates remain unchanged.
 
