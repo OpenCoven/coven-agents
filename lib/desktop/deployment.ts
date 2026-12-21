@@ -7,6 +7,7 @@ import { DAYTONA_DEFAULT_API_URL } from "@/lib/runner/daytona/config";
 import { isDesktopGeneration } from "@/lib/runner/daytona/image";
 import { daytonaSandboxConfiguration } from "@/lib/runner/daytona/sandbox";
 import { isCanonicalUuid } from "@/lib/session";
+import type { desktopGateway } from "./gateway";
 
 export function validDatabase(value?: string) {
   if (!value) {
@@ -19,6 +20,7 @@ export function validDatabase(value?: string) {
     !!url.username &&
     url.pathname.length > 1 &&
     !url.hash &&
+    !url.searchParams.has("ssl") &&
     url.searchParams.getAll("sslmode").length === 1 &&
     url.searchParams.get("sslmode") === "verify-full"
   );
@@ -57,7 +59,11 @@ export function desktopConfiguration(env: NodeJS.ProcessEnv) {
 
 // Keep probes off the application listener. Coalesce slow DB checks even
 // after the response deadline to prevent a failing DB building a query queue.
-export function desktopProbes(check: () => Promise<void>, budgetMs = 2000) {
+export function desktopProbes(
+  check: () => Promise<void>,
+  budgetMs = 2000,
+  metrics?: ReturnType<typeof desktopGateway>["metrics"]
+) {
   let pending: Promise<boolean> | undefined;
   const ready = async () => {
     pending ??= Promise.resolve()
@@ -93,12 +99,20 @@ export function desktopProbes(check: () => Promise<void>, budgetMs = 2000) {
         request.headers.cookie !== undefined ||
         request.headers.forwarded !== undefined ||
         request.headers["x-forwarded-for"] !== undefined ||
-        (request.url !== "/healthz" && request.url !== "/readyz")
+        (request.url !== "/healthz" &&
+          request.url !== "/readyz" &&
+          !(metrics && request.url === "/metrics"))
       ) {
         response.writeHead(404, headers).end();
         return;
       }
-      const ok = request.url === "/healthz" || (await ready());
+      if (metrics && request.url === "/metrics") {
+        response.writeHead(200, headers).end(JSON.stringify(metrics()));
+        return;
+      }
+      const ok =
+        request.url === "/healthz" ||
+        (!metrics?.().draining && (await ready()) && !metrics?.().draining);
       response.writeHead(ok ? 200 : 503, headers).end(JSON.stringify({ ok }));
     }
   );

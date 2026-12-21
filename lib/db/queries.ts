@@ -91,7 +91,12 @@ import {
   subscriptionOverrideWriteFenceWhere,
 } from "./subscription-override";
 
-const client = postgres(process.env.POSTGRES_URL ?? "");
+const client = postgres(
+  process.env.POSTGRES_URL ?? "",
+  process.env.DESKTOP_ENABLED === "1"
+    ? { connect_timeout: 5, query_timeout: 5, queue_timeout: 5 }
+    : {}
+);
 export const db = drizzle(client);
 
 export const databaseSubscriptionOverrideStore: SubscriptionOverrideStore = {
@@ -218,9 +223,46 @@ export const desktopAgentProjection = {
   warmStatus: runnerAgent.warmStatus,
 };
 
-// A zero-row projection verifies the gateway role and schema without
-// selecting anyone as a principal or reading any subscriber records.
+// Reject a web application or operator login even if it can run the same
+// reads. Repeat this check at identity resolution to catch privilege drift.
+async function verifyDesktopReader() {
+  const [role] = await db.execute<{ restricted: boolean }>(sql`
+    SELECT current_setting('transaction_read_only') = 'on'
+      AND current_user = session_user
+      AND NOT has_database_privilege(current_database(),'CREATE')
+      AND to_regclass('"User"') = 'public."User"'::regclass
+      AND to_regclass('"RunnerAgent"') = 'public."RunnerAgent"'::regclass
+      AND to_regclass('"RunnerRun"') = 'public."RunnerRun"'::regclass
+      AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+      AND NOT has_schema_privilege('public', 'CREATE')
+      AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_class c
+        WHERE c.relnamespace = 'public'::regnamespace
+          AND c.relkind IN ('r','v','m','p','f')
+          AND (has_table_privilege(c.oid, 'DELETE, TRUNCATE, TRIGGER')
+            OR has_any_column_privilege(c.oid, 'UPDATE, INSERT, REFERENCES')
+            OR EXISTS (
+              SELECT 1 FROM pg_attribute a
+              WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+                AND has_column_privilege(c.oid,a.attnum,'SELECT')
+                AND NOT (
+                  (c.relname='User' AND a.attname IN ('id','email','emailVerified','authVersion','subscribedUntil'))
+                  OR (c.relname='RunnerAgent' AND a.attname IN ('id','tenant','name','status','desktopState','warmStatus','daytonaSandboxId','sandboxGeneration','sandboxLifecycle','sandboxTrust','pinnedSandboxId','pinnedSandboxGeneration'))
+                  OR (c.relname='RunnerRun' AND a.attname IN ('tenant','agentId','status','dispatchState','daytonaAttemptId','daytonaSessionId','daytonaCommandId'))
+                )
+            ))
+      ) AS restricted
+    FROM pg_roles r WHERE rolname=current_user
+  `);
+  if (role?.restricted !== true) {
+    throw new Error("Restricted desktop reader required");
+  }
+}
+
+// A zero-row projection verifies the schema without reading subscriber data.
 export async function checkDesktopDatabase() {
+  await verifyDesktopReader();
   await db.select(desktopAgentProjection).from(runnerAgent).limit(0);
   await db
     .select({
@@ -236,7 +278,8 @@ export async function checkDesktopDatabase() {
 
 // A second match is sufficient to refuse ambiguous identity. Check local
 // verification after matching so even an unverified duplicate blocks access.
-export function findDesktopAccountsByEmail(email: string) {
+export async function findDesktopAccountsByEmail(email: string) {
+  await verifyDesktopReader();
   return db
     .select({
       authVersion: user.authVersion,

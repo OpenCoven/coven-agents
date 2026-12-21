@@ -9,7 +9,10 @@ import {
   type WorkOSAccessTokenVerifier,
   type WorkOSUserResult,
 } from "@/lib/auth/workos-access-token";
-import type { WorkOSOwnerAccount } from "@/lib/auth/workos-owner";
+import {
+  uniqueVerifiedOwner,
+  type WorkOSOwnerAccount,
+} from "@/lib/auth/workos-owner";
 import type { runnerAgent } from "@/lib/db/schema";
 import { DAYTONA_NOVNC_PORT } from "@/lib/runner/daytona/live-view";
 import {
@@ -251,10 +254,9 @@ export class DesktopAccess {
       throw new Refusal(401);
     }
     const accounts = await this.deps.accounts(user.email);
-    const [account] = accounts;
+    const account = uniqueVerifiedOwner(accounts);
     if (
-      accounts.length !== 1 ||
-      !account?.emailVerified ||
+      !account ||
       !validAuthVersion(account.authVersion) ||
       !isCanonicalUuid(account.id) ||
       !this.deps.permitted(account.id)

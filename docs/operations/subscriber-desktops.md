@@ -35,7 +35,7 @@ On every authorization and renewal the gateway requires the exact reserved bindi
 
 1. Choose an approved dedicated HTTPS origin for the gateway. Configure Chat to use that origin and the same WorkOS application as the service. Register the exact native PKCE redirect URI and sign-out destination with WorkOS. Never distribute the WorkOS API key to Chat. Sign in to the web app first so the subscriber has a verified local account. Billing stays at the web app's `/account` page.
 2. On a trusted host, install Node 24 and the locked workspace with `corepack pnpm install --frozen-lockfile`, including the TypeScript launcher. Use a fresh checkout at the reviewed revision. Keep the directory read-only to the service account and free of dotenv files, debugging, telemetry and shell tracing. Supply secrets via the supervisor. Never copy the web app's complete environment. Exclude billing, operator, harness and credential-decryption keys.
-3. Give a dedicated login read-only PostgreSQL access to the columns below. Set `POSTGRES_URL` to a direct PostgreSQL URI including username, hostname, database and `sslmode=verify-full`. Set short connection and server statement timeouts and disable database statement and parameter logging. Keep the role outside administrative groups and verify its effective privileges, including inherited permissions.
+3. Give a dedicated login read-only PostgreSQL access to the columns below. Set `POSTGRES_URL` to a direct PostgreSQL URI including username, hostname, database and `sslmode=verify-full`. Set a three-second server statement timeout and disable database statement and parameter logging. The desktop client uses five-second connect, queue and query timeouts. Set the login's default transaction mode to read only. Use a dedicated login without role memberships, administrative flags, database or public schema creation rights, write privileges or extra reads on public tables. Check other schemas, functions, default grants and the search path separately. The gateway verifies that all three relations resolve to the public schema. It checks effective public relation privileges during startup, readiness and every account lookup, including live rechecks. Required column access is exercised at startup and readiness. Missing permissions fail the affected queries closed.
 4. Supply `WORKOS_AUTH_ENABLED=1`, `WORKOS_CLIENT_ID` and `WORKOS_API_KEY`. Verify the [WorkOS session token issuer](https://workos.com/docs/reference/authkit/session-tokens). The default `DESKTOP_WORKOS_ISSUER_MODE=client` accepts exactly `https://api.workos.com/user_management/<clientId>` for the configured application. Set `DESKTOP_WORKOS_ISSUER_MODE=legacy` only for a confirmed legacy environment using `https://api.workos.com` with or without a trailing slash. Both modes require the matching signed client ID. Alternate issuers are unsupported.
 5. Set `DESKTOP_ENABLED=1` and `DESKTOP_ACCOUNT_IDS` to a comma-separated list of permitted local account UUIDs. Empty or malformed lists prevent startup. Supply a least-privilege `DAYTONA_API_KEY` for the isolated project, `DAYTONA_API_URL=https://app.daytona.io/api`, `DAYTONA_TARGET`, `DAYTONA_SNAPSHOT`, `DESKTOP_SNAPSHOT` and `DAYTONA_DOMAIN_ALLOW_LIST`. Match the runner's policy inputs including the resource profile and, when applicable, `GITHUB_TEAMS_ENABLED` and `APP_ORIGIN`. Use the exact approved signed preview DNS suffix for `DESKTOP_PREVIEW_DOMAIN` (default `proxy.daytona.work`). A preview must use HTTPS and one port-prefixed label directly under that domain. Redirects are refused. The gateway uses [Daytona signed previews](https://www.daytona.io/docs/en/preview/) and requests [no activity extension](https://www.daytona.io/docs/en/custom-preview-proxy/) on the upstream WebSocket.
 6. Run `corepack pnpm desktop:gateway --check` in the service environment. This validates local configuration without opening a listener or contacting dependencies. Start one instance with `corepack pnpm desktop:gateway` or the supervisor equivalent below. Keep all three application routes on this instance. A restart terminates all connections and discards outstanding in-memory grants.
@@ -70,6 +70,9 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+TimeoutStopSec=10
+LimitNOFILE=1024
+MemoryMax=768M
 LimitCORE=0
 UMask=0077
 ```
@@ -79,9 +82,14 @@ The application binds to `127.0.0.1:3047`. The separate probe listener binds to 
 ```sh
 curl --noproxy '*' --max-time 3 --fail --silent --show-error http://127.0.0.1:3048/healthz
 curl --noproxy '*' --max-time 3 --fail --silent --show-error http://127.0.0.1:3048/readyz
+curl --noproxy '*' --max-time 3 --fail --silent --show-error http://127.0.0.1:3048/metrics
 ```
 
 Health checks the process. Readiness verifies access to the exact database projections with zero-row queries and a two-second response deadline. Concurrent probes share one in-flight check. Success returns HTTP 200 and `{"ok":true}`. Timeout or database failure returns HTTP 503 and `{"ok":false}`. Keep ingress closed on failure. Check connectivity, schema and role grants, then repeat readiness. Avoid restart loops during a database outage. Neither endpoint validates live WorkOS, Daytona, subscriptions, TLS termination or graphical service availability.
+
+The supervisor must remove ingress on failed readiness. Invalid or excessive access at initial boot exits before the application listener opens. During a database outage health stays up, readiness fails and the next authorization check terminates existing leases. The private metrics endpoint exposes numeric HTTP requests and refusals, pending upgrades, active and cumulative accepted streams, and the draining flag. It contains no per-user, host, URL or session labels. Counters reset at restart. At most 128 application connections, 64 combined pending and established viewer sockets and eight probe connections are admitted. Limit upstream connection rates separately.
+
+For a routine restart remove ingress, send SIGTERM to Node and allow five seconds. New admissions stop immediately, readiness fails and the service continues to enforce access while existing viewers drain. At the deadline it terminates both pending upgrades and active streams. For emergency termination remove ingress, disable supervisor restart and send SIGINT directly to Node. A second stop signal also exits immediately. Confirm that both listeners and all upstream streams have closed. Restore the previously reviewed revision and environment and validate private readiness before reopening ingress. Viewers must request new grants.
 
 ### TLS ingress
 
@@ -145,6 +153,16 @@ location ~ ^/api/desktop/(machines|grant|stream)$ {
 Run `corepack pnpm exec tsx --conditions=react-server --test lib/desktop/*.test.ts lib/runner/daytona/snapshot-script.test.ts` for local checks. These use generated signing keys and loopback sockets. They do not certify live WorkOS, TLS, billing, Daytona or an installed Chat build.
 
 Run `corepack pnpm db:verify` with a disposable local PostgreSQL instance to exercise agent creation, prewarm with a simulated provider, verified pinning, reservation, admission refusal and deletion. Never target a personal or hosted database.
+
+### Disposable database and service checks
+
+From an isolated checkout, use Node 24, OpenSSL 3, an idle local Docker context with the `postgres:17-bookworm` image already present and free loopback ports 3047 and 3048. Leave `DOCKER_HOST` and `POSTGRES_URL` unset. Run the following tests with no production environment loaded.
+
+```sh
+NODE_ENV=test COVEN_DESKTOP_TEST_DB=1 node --import tsx --conditions=react-server --test scripts/cloud-qualification.test.ts lib/desktop/service.test.ts
+```
+
+Each test owns a new TLS database and applies the full migration chain. An isolated child seeds four verified identities with production subscription overrides, binding and reservation operations. It returns only synthetic associations, migration count and the restricted login over IPC. Tests cover different subscriber streams, unaffiliated and revoked accounts, lost access, excess permissions, denial of stale grants, startup, restart, private probes and signal handling. Disposable identity and provider adapters never ship with the gateway. The production process test binds only local ports with synthetic keys and makes no authenticated provider calls. Run the graphical qualification documented in [Chat](https://github.com/OpenCoven/chat/blob/main/docs/remote-screens.md) to exercise the real native renderer and disconnected-viewer checks.
 
 For a separate two-identity HTTPS and WSS rehearsal, run `node --import tsx --conditions=react-server --test scripts/cloud-qualification.test.ts` with Node 24 and OpenSSL installed. The disposable PKCE fixture exercises subscriber and guest accounts, interruption, reconnect, renewal and revocation over loopback. Its echo server cannot verify pixels. Record the matching Chat graphical test separately.
 

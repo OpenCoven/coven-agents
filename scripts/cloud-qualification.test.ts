@@ -20,6 +20,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { decodeJwt } from "jose";
 import WebSocket, { WebSocketServer } from "ws";
 
+const database = process.env.COVEN_DESKTOP_TEST_DB === "1";
 const random = () => randomBytes(32).toString("base64url");
 const authorize = "/user_management/authorize";
 const authenticate = "/user_management/authenticate";
@@ -28,7 +29,7 @@ const grant = "/api/desktop/grant";
 const client = { client_id: "client_test" };
 
 async function until(ok: () => boolean) {
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + (database ? 180_000 : 15_000);
   while (!ok()) {
     assert.ok(Date.now() < deadline, "Timed out waiting for the local fixture");
     // biome-ignore lint/performance/noAwaitInLoops: Bounded polling must be sequential.
@@ -158,31 +159,37 @@ async function login(
 }
 
 test("private loopback PKCE, two identities, WSS grants, renewal, revocation and teardown", {
-  timeout: 45_000,
+  timeout: database ? 240_000 : 45_000,
 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "desktop-test-"));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   const ca = certificates(dir);
-  const path = `/${randomBytes(32).toString("hex")}`;
-  const upstream = new WebSocketServer({ host: "127.0.0.1", path, port: 0 });
-  t.after(() => {
-    for (const peer of upstream.clients) {
-      peer.terminate();
-    }
-    upstream.close();
-  });
-  upstream.on("connection", (peer) => {
-    peer.send(Buffer.from("RFB 003.008\n"));
-    peer.on("message", (bytes) => peer.send(bytes));
-  });
-  await once(upstream, "listening");
-  const server = upstream.address();
-  assert.ok(server && typeof server !== "string");
-  writeFileSync(
-    join(dir, "desktop.json"),
-    JSON.stringify({ path, port: server.port }),
-    { mode: 0o600 }
-  );
+  async function endpoint(file: string, message: string) {
+    const path = `/${randomBytes(32).toString("hex")}`;
+    const upstream = new WebSocketServer({ host: "127.0.0.1", path, port: 0 });
+    t.after(() => {
+      for (const peer of upstream.clients) {
+        peer.terminate();
+      }
+      upstream.close();
+    });
+    upstream.on("connection", (peer) => {
+      peer.send(Buffer.from(message));
+      peer.on("message", (bytes) => peer.send(bytes));
+    });
+    await once(upstream, "listening");
+    const server = upstream.address();
+    assert.ok(server && typeof server !== "string");
+    writeFileSync(
+      join(dir, file),
+      JSON.stringify({ path, port: server.port }),
+      { mode: 0o600 }
+    );
+  }
+  await endpoint("desktop.json", "RFB 003.008\n");
+  if (database) {
+    await endpoint("lab.json", "Lab");
+  }
   const args = [
     "--import",
     "tsx",
@@ -190,6 +197,7 @@ test("private loopback PKCE, two identities, WSS grants, renewal, revocation and
     "scripts/fixtures/cloud-qualification.ts",
     "--local-qualification",
     dir,
+    ...(database ? ["--database"] : []),
   ];
   const refused = spawnSync(process.execPath, args, {
     env: { NODE_ENV: "production", PATH: process.env.PATH },
@@ -198,7 +206,15 @@ test("private loopback PKCE, two identities, WSS grants, renewal, revocation and
   assert.equal(refused.status, 1);
   assert.ok(!existsSync(join(dir, "browser.key")));
   const child = spawn(process.execPath, args, {
-    env: { NODE_ENV: "test", PATH: process.env.PATH },
+    env: {
+      DOCKER_CONFIG:
+        process.env.DOCKER_CONFIG ?? join(process.env.HOME ?? "", ".docker"),
+      DOCKER_CONTEXT: process.env.DOCKER_CONTEXT,
+      DOCKER_HOST: process.env.DOCKER_HOST,
+      HOME: dir,
+      NODE_ENV: "test",
+      PATH: process.env.PATH,
+    },
   });
   const exit = once(child, "exit");
   t.after(async () => {
@@ -271,18 +287,72 @@ test("private loopback PKCE, two identities, WSS grants, renewal, revocation and
   await command("restore");
   const issue = async (bearer: string) =>
     JSON.parse((await call(grant, { bearer, data })).text).grant;
-  const open = async () => {
+  const open = async (ticket?: string, greeting = "RFB 003.008\n") => {
     const socket = new WebSocket(`wss://127.0.0.1:${port}/api/desktop/stream`, {
       ca,
-      headers: { authorization: `Bearer ${await issue(alice.access_token)}` },
+      headers: {
+        authorization: `Bearer ${ticket ?? (await issue(alice.access_token))}`,
+      },
     });
     t.after(() => socket.terminate());
-    assert.equal(
-      (await once(socket, "message"))[0].toString(),
-      "RFB 003.008\n"
-    );
+    assert.equal((await once(socket, "message"))[0].toString(), greeting);
     return socket;
   };
+  if (database) {
+    assert.ok(stats().migrations > 0);
+    await command("ready");
+    const second = await signIn("second");
+    const lab = await list(second.access_token);
+    const former = await list((await signIn("revoked")).access_token);
+    assert.ok(!former.subscribed && former.machines.length === 0);
+    assert.ok(lab.subscribed && lab.accountId !== owner.accountId);
+    assert.equal(lab.machines.length, 1);
+    assert.equal(owner.machines.length, 1);
+    assert.equal(lab.machines[0].name, "Lab");
+    assert.notEqual(lab.machines[0].id, id);
+    await call(grant, {
+      bearer: second.access_token,
+      data: { accountId: lab.accountId, id },
+      status: 403,
+    });
+    await call(grant, {
+      bearer: alice.access_token,
+      data: { accountId: owner.accountId, id: lab.machines[0].id },
+      status: 403,
+    });
+    const labTicket = JSON.parse(
+      (
+        await call(grant, {
+          bearer: second.access_token,
+          data: { accountId: lab.accountId, id: lab.machines[0].id },
+        })
+      ).text
+    ).grant;
+    const labSocket = await open(labTicket, "Lab");
+    labSocket.close();
+    await once(labSocket, "close");
+    const prior = await issue(alice.access_token);
+    await command("expire");
+    await command("restore");
+    await assert.rejects(open(prior), /403/u);
+    const stale = await issue(alice.access_token);
+    await command("generation");
+    await assert.rejects(open(stale), /403/u);
+    await command("ready");
+    await assert.rejects(open(stale), /401/u);
+    await command("excess");
+    await call(machines, { bearer: alice.access_token, status: 503 });
+    await command("restrict");
+    await command("deny");
+    await call(machines, { bearer: alice.access_token, status: 503 });
+    await command("allow");
+    const unavailable = await issue(alice.access_token);
+    await command("outage");
+    await call(machines, { bearer: alice.access_token, status: 503 });
+    await assert.rejects(open(unavailable), /503/u);
+    await command("recover");
+    await assert.rejects(open(unavailable), /401/u);
+  }
   await command("inactive");
   await assert.rejects(open(), /Unexpected server response: 409/u);
   await command("ready");
@@ -315,11 +385,11 @@ test("private loopback PKCE, two identities, WSS grants, renewal, revocation and
   assert.ok(!(existsSync(ready) || existsSync(key)));
   const report = stats();
   assert.ok(Object.values(report).every(Number.isInteger));
-  assert.equal(report.signins, 2);
+  assert.equal(report.signins, database ? 4 : 2);
   assert.equal(report.logouts, 1);
   assert.equal(report.refreshes, 1);
   assert.equal(report.upstreamMessages, 1);
-  assert.equal(report.downstreamMessages, 3);
-  assert.equal(report.streams, 2);
+  assert.equal(report.downstreamMessages, database ? 4 : 3);
+  assert.equal(report.streams, database ? 3 : 2);
   assert.equal(child.stdout.readableLength + child.stderr.readableLength, 0);
 });

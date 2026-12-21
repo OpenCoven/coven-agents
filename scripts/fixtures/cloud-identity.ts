@@ -50,7 +50,18 @@ const guest = {
   email: "bob@example.invalid",
   id: "user_B",
 };
-export const users = [subscriber, guest];
+export const second = {
+  account: randomUUID(),
+  email: "cara@example.invalid",
+  id: "user_C",
+};
+export const revoked = {
+  account: randomUUID(),
+  email: "drew@example.invalid",
+  id: "user_D",
+};
+const roles = { guest, revoked, second, subscriber };
+export const users = Object.values(roles);
 
 type Session = { id: string; user: typeof subscriber; refresh: string };
 type Attempt = z.infer<typeof authorization> & { until: number };
@@ -103,6 +114,8 @@ export async function localIdentity(until: number, browserKey: string) {
       <input type="hidden" name="ticket" value="${ticket}">
       <button name="role" value="subscriber">Subscriber</button>
       <button name="role" value="guest">Guest</button>
+      <button name="role" value="second">Second</button>
+      <button name="role" value="revoked">Revoked</button>
       <button name="role" value="decline">Decline</button></form>`);
   }
 
@@ -114,7 +127,7 @@ export async function localIdentity(until: number, browserKey: string) {
     const redirect = new URL(attempt.redirect_uri);
     redirect.searchParams.set("state", attempt.state);
     const role = z
-      .enum(["guest", "subscriber", "decline"])
+      .enum(["guest", "subscriber", "second", "revoked", "decline"])
       .parse(form.get("role"));
     if (role === "decline") {
       redirect.searchParams.set("error", "access_denied");
@@ -123,7 +136,7 @@ export async function localIdentity(until: number, browserKey: string) {
       codes.set(code, {
         challenge: attempt.code_challenge,
         until: Date.now() + 60_000,
-        user: role === "subscriber" ? subscriber : guest,
+        user: roles[role],
       });
       redirect.searchParams.set("code", code);
     }
