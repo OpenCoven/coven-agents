@@ -205,6 +205,7 @@ async function run() {
             : []
         ),
     }),
+    canControl: (account) => users.some((u) => u.account === account),
     permitted: (account) => users.some((u) => u.account === account),
     runnerPolicy,
     sandbox: (requested) => {
@@ -226,14 +227,14 @@ async function run() {
             }),
         },
         domainAllowList: runnerPolicy.domainAllowList,
-        getSignedPreviewUrl: () =>
+        getSignedPreviewUrl: (port) =>
           Promise.resolve({
-            port: 6080,
+            port,
             sandboxId,
             url:
               target === studio
-                ? "https://6080-studio.preview.invalid/"
-                : "https://6080-lab.preview.invalid/",
+                ? `https://${port}-studio.preview.invalid/`
+                : `https://${port}-lab.preview.invalid/`,
           }),
         gpu: 0,
         id: sandboxId,
@@ -256,16 +257,19 @@ async function run() {
     verify: identity.verify,
   });
   const gateway = desktopGateway(access, "preview.invalid", (url) => {
+    const host = url.hostname.replace(/^6081-/u, "6080-");
     const destination =
-      url.hostname === "6080-studio.preview.invalid"
+      host === "6080-studio.preview.invalid"
         ? first
-        : url.hostname === "6080-lab.preview.invalid"
+        : host === "6080-lab.preview.invalid"
           ? second
           : undefined;
     if (!destination) {
       throw new Error("Unknown desktop");
     }
-    return connect(`ws://127.0.0.1:${destination.port}${destination.path}`);
+    return connect(
+      `ws://127.0.0.1:${destination.port}${destination.path}${url.hostname.startsWith("6080-") ? "/control" : ""}`
+    );
   });
   const server = createServer(
     {
@@ -355,11 +359,16 @@ async function run() {
   }
   let previous = "";
   function record() {
+    const metrics = gateway.metrics();
     const now = JSON.stringify({
       ...identity.stats,
       migrations: db?.migrations,
       ...counters,
+      activeControllers: metrics.controllers,
+      activeDownstreams: metrics.active,
       activeStreams: streams.size,
+      activeUpstreams: metrics.upstreams,
+      pendingStreams: metrics.pending,
     });
     if (now !== previous) {
       publish(stats, now);

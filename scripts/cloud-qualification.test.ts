@@ -266,7 +266,12 @@ test("private loopback PKCE, two identities, WSS grants, renewal, revocation and
   const [{ id, name, status }] = owner.machines;
   assert.equal(name, "Studio");
   assert.equal(status, "ready");
-  const data = { accountId: owner.accountId, id };
+  const data = {
+    accountId: owner.accountId,
+    generation: 1,
+    id,
+    permission: "view",
+  };
   await call(grant, { bearer: bob.access_token, data, status: 403 });
   await call(
     `/user_management/sessions/logout?session_id=${decodeJwt(bob.access_token).sid}`
@@ -312,19 +317,29 @@ test("private loopback PKCE, two identities, WSS grants, renewal, revocation and
     assert.notEqual(lab.machines[0].id, id);
     await call(grant, {
       bearer: second.access_token,
-      data: { accountId: lab.accountId, id },
+      data: { accountId: lab.accountId, generation: 1, id, permission: "view" },
       status: 403,
     });
     await call(grant, {
       bearer: alice.access_token,
-      data: { accountId: owner.accountId, id: lab.machines[0].id },
+      data: {
+        accountId: owner.accountId,
+        generation: 1,
+        id: lab.machines[0].id,
+        permission: "view",
+      },
       status: 403,
     });
     const labTicket = JSON.parse(
       (
         await call(grant, {
           bearer: second.access_token,
-          data: { accountId: lab.accountId, id: lab.machines[0].id },
+          data: {
+            accountId: lab.accountId,
+            generation: 1,
+            id: lab.machines[0].id,
+            permission: "view",
+          },
         })
       ).text
     ).grant;
@@ -379,7 +394,16 @@ test("private loopback PKCE, two identities, WSS grants, renewal, revocation and
     status: 400,
   });
   await closed;
-  await until(() => stats().activeStreams === 0);
+  await until(() => {
+    const snapshot = stats();
+    return (
+      snapshot.activeStreams === 0 &&
+      snapshot.activeControllers === 0 &&
+      snapshot.activeDownstreams === 0 &&
+      snapshot.activeUpstreams === 0 &&
+      snapshot.pendingStreams === 0
+    );
+  });
   child.kill();
   assert.equal((await exit)[0], 0);
   assert.ok(!(existsSync(ready) || existsSync(key)));
