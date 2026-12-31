@@ -950,3 +950,113 @@ test("a closing upstream holds controller admission through the last socket clos
   assert.equal(server.metrics().controllers, 0);
   assert.equal(server.metrics().upstreams, 0);
 });
+
+test("elapsed subscriber deadline closes a live stream without a revoke command", {
+  timeout: 5000,
+}, async (t) => {
+  const { account, issue, open, upstream } = await loopback(t);
+  const expires = Date.now() + 1200;
+  account.subscribedUntil = new Date(expires);
+  const connected = once(upstream, "connection");
+  const socket = open((await issue()).grant);
+  const [peer] = await connected;
+  await Promise.all([once(socket, "close"), once(peer, "close")]);
+  assert.ok(Date.now() >= expires && Date.now() - expires < 2000);
+});
+
+test("revoked or expired control grants fail closed without opening an upstream stream", async (t) => {
+  const { access, account, deps, input, observed, open, owner, upstream } =
+    await loopback(t);
+  deps.canControl = (id) => id === owner.accountId;
+  observed.getSignedPreviewUrl = (port: number) =>
+    Promise.resolve({
+      port,
+      sandboxId: observed.id,
+      url: signed.replace("6081", String(port)),
+    });
+  const controlInput = { ...input, permission: "control" as const };
+
+  const revokedControl = await access.issue(owner, controlInput);
+  deps.canControl = () => false;
+  await assert.rejects(once(open(revokedControl.grant), "open"), /403/u);
+  await assert.rejects(once(open(revokedControl.grant), "open"), /401/u);
+  assert.equal(upstream.clients.size, 0);
+
+  deps.canControl = (id) => id === owner.accountId;
+  const bumpedVersion = await access.issue(owner, controlInput);
+  account.authVersion += 1;
+  await assert.rejects(once(open(bumpedVersion.grant), "open"), /403/u);
+  assert.equal(upstream.clients.size, 0);
+
+  const staleControl = await access.issue(
+    await access.authenticate(
+      new Request("https://gateway.invalid/", {
+        headers: { authorization: `Bearer ${await sign()}` },
+      })
+    ),
+    controlInput
+  );
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse(staleControl.expiresAt),
+  });
+  await assert.rejects(access.redeem(staleControl.grant), { status: 401 });
+  assert.equal(upstream.clients.size, 0);
+});
+
+test("cross-account control permissions stay isolated across subscribers and sandboxes", async () => {
+  const a = await fixture();
+  const b = await fixture();
+  a.deps.user = async (userId) => ({
+    email: userId === "user_A" ? a.owner.email : "b@example.invalid",
+    kind: "verified",
+  });
+  a.deps.accounts = async (email) =>
+    email === a.owner.email ? [a.account] : [b.account];
+  a.deps.permitted = () => true;
+  a.deps.canControl = (id) => id === b.account.id;
+  a.deps.agents = async (session, filter) =>
+    [a.agent, b.agent].filter(
+      (agent) =>
+        agent.tenant === session.tenant && (!filter || agent.id === filter)
+    );
+  a.deps.sandbox = async (id) =>
+    id === a.observed.id ? a.observed : b.observed;
+
+  const ownerA = await a.auth(await sign("session_A", future(), "user_A"));
+  const ownerB = await a.auth(await sign("session_B", future(), "user_B"));
+
+  const listA = await a.access.list(ownerA);
+  const listB = await a.access.list(ownerB);
+  assert.equal(listA.machines[0]?.canControl, false);
+  assert.equal(listB.machines[0]?.canControl, true);
+
+  await assert.rejects(
+    a.access.issue(ownerA, { ...a.input, permission: "control" }),
+    { status: 403 }
+  );
+  await assert.rejects(
+    a.access.issue(ownerB, { ...a.input, permission: "control" }),
+    { status: 403 }
+  );
+  await assert.rejects(
+    a.access.issue(ownerB, {
+      ...b.input,
+      id: a.input.id,
+      permission: "control",
+    }),
+    { status: 403 }
+  );
+
+  const viewLeaseA = await a.access.redeem(
+    (await a.access.issue(ownerA, a.input)).grant
+  );
+  const controlGrantB = await a.access.issue(ownerB, {
+    ...b.input,
+    permission: "control",
+  });
+  assert.equal(controlGrantB.permission, "control");
+  await assert.rejects(a.access.redeem(controlGrantB.grant, viewLeaseA.lease), {
+    status: 401,
+  });
+});
