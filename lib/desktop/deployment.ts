@@ -8,6 +8,7 @@ import { isDesktopGeneration } from "@/lib/runner/daytona/image";
 import { daytonaSandboxConfiguration } from "@/lib/runner/daytona/sandbox";
 import { isCanonicalUuid } from "@/lib/session";
 import type { desktopGateway } from "./gateway";
+import { parseControlAccountAllowlist } from "./permissions";
 
 export function validDatabase(value?: string) {
   if (!value) {
@@ -32,6 +33,16 @@ export function desktopConfiguration(env: NodeJS.ProcessEnv) {
   const permitted = new Set(
     (env.DESKTOP_ACCOUNT_IDS ?? "").split(",").map((id) => id.trim())
   );
+  let controllers: Set<string>;
+  try {
+    controllers = parseControlAccountAllowlist(
+      env.DESKTOP_CONTROL_ACCOUNT_IDS,
+      permitted
+    );
+  } catch {
+    // biome-ignore lint/style/useErrorCause: Configuration details must not survive validation.
+    throw new Error("Invalid desktop configuration");
+  }
   const domain = env.DESKTOP_PREVIEW_DOMAIN ?? "proxy.daytona.work";
   const runnerPolicy = daytonaSandboxConfiguration(env);
   const daytona = daytonaRunnerConfiguration(env);
@@ -54,7 +65,14 @@ export function desktopConfiguration(env: NodeJS.ProcessEnv) {
   ) {
     throw new Error("Invalid desktop configuration");
   }
-  return { config, domain, issuerMode, permitted, runnerPolicy } as const;
+  return {
+    config,
+    controllers,
+    domain,
+    issuerMode,
+    permitted,
+    runnerPolicy,
+  } as const;
 }
 
 // Keep probes off the application listener. Coalesce slow DB checks even
@@ -118,4 +136,112 @@ export function desktopProbes(
   );
   server.maxConnections = 8;
   return server;
+}
+
+export type GatewayReadinessReport = {
+  clientMatches: boolean;
+  configurationPresent: boolean;
+  configurationValid: boolean;
+  controlEnabled: boolean;
+  databaseAuthorizationVerified: boolean | null;
+  dependencyReachable: boolean | null;
+  gatewayConfigurationValid: boolean;
+  gatewayReady: boolean | null;
+  graphicalDesktopAvailable: null;
+  identityVerified: null;
+  liveAcceptanceCompleted: null;
+  machineOwnershipVerified: null;
+  missing: string[];
+  mode: "offline" | "private-probes";
+  processHealthy: boolean | null;
+  subscriptionVerified: null;
+};
+
+function secureOrigin(value: string | undefined) {
+  if (!value) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.origin === value;
+  } catch {
+    return false;
+  }
+}
+
+async function localProbe(path: "healthz" | "readyz") {
+  try {
+    const response = await fetch(`http://127.0.0.1:3048/${path}`, {
+      redirect: "error",
+      signal: AbortSignal.timeout(3000),
+    });
+    return response.ok && (await response.json()).ok === true;
+  } catch {
+    return false;
+  }
+}
+
+// A probe describes the running process only. Never infer user acceptance
+// from a working database, and never request a grant as a health check.
+export async function pilotReadiness(
+  env: NodeJS.ProcessEnv,
+  probes = false
+): Promise<GatewayReadinessReport> {
+  const missing = [
+    "WORKOS_AUTH_ENABLED",
+    "WORKOS_CLIENT_ID",
+    "WORKOS_API_KEY",
+    "POSTGRES_URL",
+    "DESKTOP_ENABLED",
+    "DESKTOP_ACCOUNT_IDS",
+    "DESKTOP_SNAPSHOT",
+    "DAYTONA_SNAPSHOT",
+    "DAYTONA_API_KEY",
+    "DAYTONA_DOMAIN_ALLOW_LIST",
+    "OPENCOVEN_SCREEN_WORKOS_CLIENT_ID",
+    "OPENCOVEN_SCREEN_GATEWAY",
+    "OPENCOVEN_SCREEN_ACCOUNT_ORIGIN",
+  ].filter((key) => !env[key]?.trim());
+  let gatewayConfigurationValid = false;
+  let clientMatches = false;
+  let controlEnabled = false;
+  try {
+    const config = desktopConfiguration(env);
+    gatewayConfigurationValid = true;
+    controlEnabled = config.controllers.size > 0;
+    clientMatches =
+      env.OPENCOVEN_SCREEN_WORKOS_CLIENT_ID === config.config.clientId &&
+      (env.OPENCOVEN_SCREEN_WORKOS_ISSUER_MODE ?? "client") ===
+        config.issuerMode &&
+      secureOrigin(env.OPENCOVEN_SCREEN_GATEWAY) &&
+      env.OPENCOVEN_SCREEN_GATEWAY !== env.OPENCOVEN_SCREEN_ACCOUNT_ORIGIN &&
+      secureOrigin(env.OPENCOVEN_SCREEN_ACCOUNT_ORIGIN);
+  } catch {
+    /* Never include an exception containing configuration. */
+  }
+  const configurationValid =
+    missing.length === 0 && gatewayConfigurationValid && clientMatches;
+  const processHealthy =
+    probes && configurationValid ? await localProbe("healthz") : null;
+  const gatewayReady = processHealthy
+    ? await localProbe("readyz")
+    : processHealthy;
+  return {
+    clientMatches,
+    configurationPresent: !missing.length,
+    configurationValid,
+    controlEnabled,
+    databaseAuthorizationVerified: gatewayReady ? true : null,
+    dependencyReachable: gatewayReady ? true : null,
+    gatewayConfigurationValid,
+    gatewayReady,
+    graphicalDesktopAvailable: null,
+    identityVerified: null,
+    liveAcceptanceCompleted: null,
+    machineOwnershipVerified: null,
+    missing,
+    mode: probes ? "private-probes" : "offline",
+    processHealthy,
+    subscriptionVerified: null,
+  };
 }

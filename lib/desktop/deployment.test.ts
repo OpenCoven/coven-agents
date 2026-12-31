@@ -5,7 +5,11 @@ import test, { type TestContext } from "node:test";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { desktopAgentProjection } from "@/lib/db/queries";
 import { runnerAgent } from "@/lib/db/schema";
-import { desktopConfiguration, desktopProbes } from "./deployment";
+import {
+  desktopConfiguration,
+  desktopProbes,
+  pilotReadiness,
+} from "./deployment";
 
 function environment(): NodeJS.ProcessEnv {
   return {
@@ -135,4 +139,27 @@ test("stalled readiness stays bounded with one probe in flight and can recover",
   held.resolve();
   assert.equal((await get("/readyz")).status, 200);
   assert.equal(calls, 2);
+});
+
+test("pilot preflight redacts values and keeps dry-run, live probes and subscriber evidence distinct", async () => {
+  const env: NodeJS.ProcessEnv = {
+    ...environment(),
+    OPENCOVEN_SCREEN_ACCOUNT_ORIGIN: "https://account.invalid",
+    OPENCOVEN_SCREEN_GATEWAY: "https://gateway.invalid",
+    OPENCOVEN_SCREEN_WORKOS_CLIENT_ID: "client_test",
+  };
+  const report = await pilotReadiness(env);
+  assert.equal(report.configurationValid, true);
+  assert.equal(report.controlEnabled, false);
+  assert.equal(report.gatewayReady, null);
+  assert.equal(report.processHealthy, null);
+  assert.equal(report.dependencyReachable, null);
+  assert.equal(report.databaseAuthorizationVerified, null);
+  assert.equal(report.liveAcceptanceCompleted, null);
+  assert.doesNotMatch(JSON.stringify(report), /fixture|client_test|\.invalid/u);
+  const enabled = await pilotReadiness({
+    ...env,
+    DESKTOP_CONTROL_ACCOUNT_IDS: env.DESKTOP_ACCOUNT_IDS,
+  });
+  assert.equal(enabled.controlEnabled, true);
 });
