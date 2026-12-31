@@ -107,10 +107,29 @@ function relay(
     }
     closed = true;
     clearInterval(interval);
+    clearInterval(heartbeat);
     clearTimeout(deadline);
     client.terminate();
     upstream.terminate();
   };
+  // Reauthorization alone cannot detect a peer that stopped receiving
+  // packets. Require independent WebSocket replies from both transports.
+  const awaiting = new Set<WebSocket>();
+  const heartbeat = setInterval(
+    () => {
+      if (awaiting.size || expired()) {
+        stop();
+        return;
+      }
+      for (const peer of [client, upstream]) {
+        if (peer.readyState === WebSocket.OPEN) {
+          awaiting.add(peer);
+          peer.ping();
+        }
+      }
+    },
+    Math.min(5000, checkMs)
+  );
   const arm = () => {
     clearTimeout(deadline);
     deadline = setTimeout(
@@ -151,6 +170,7 @@ function relay(
   }, checkMs);
   arm();
   for (const socket of [client, upstream]) {
+    socket.on("pong", () => awaiting.delete(socket));
     socket.on("error", stop);
     socket.on("close", stop);
   }

@@ -781,3 +781,24 @@ test("shutdown bounds a stalled authorization even if the provider never settles
   assert.equal(server.metrics().pending, 0);
   assert.equal(server.metrics().opened, 0);
 });
+
+for (const silent of ["client", "upstream"] as const) {
+  test(`missing ${silent} heartbeat closes both peers during valid authorization`, {
+    timeout: 5000,
+  }, async (t) => {
+    const { issue, server, open, upstream } = await loopback(
+      t,
+      undefined,
+      silent
+    );
+    const connected = once(upstream, "connection");
+    const socket = open((await issue()).grant);
+    const [peer] = await connected;
+    const ping = once(silent === "client" ? socket : peer, "ping");
+    await Promise.all([ping, once(socket, "close"), once(peer, "close")]);
+    await t.waitFor(() => {
+      assert.equal(server.metrics().active, 0);
+      assert.equal(server.metrics().upstreams, 0);
+    });
+  });
+}
