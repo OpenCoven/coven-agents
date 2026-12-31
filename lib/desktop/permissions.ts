@@ -28,6 +28,45 @@ export const DESKTOP_RENEWAL_SCHEMA = z.strictObject({
 
 export type DesktopGrantRequest = z.infer<typeof DESKTOP_GRANT_REQUEST_SCHEMA>;
 
+export function isDesktopPermission(value: unknown): value is Permission {
+  return value === "view" || value === "control";
+}
+
+export function canControlDesktopAccount(
+  accountId: string,
+  canControl?: (id: string) => boolean
+): boolean {
+  return isCanonicalUuid(accountId) && canControl?.(accountId) === true;
+}
+
+export function isDesktopPermissionAuthorized(input: {
+  accountId: string;
+  canControl?: (id: string) => boolean;
+  permission: unknown;
+  subscribed: boolean;
+}): boolean {
+  if (!(input.subscribed && isCanonicalUuid(input.accountId))) {
+    return false;
+  }
+  if (input.permission === "view") {
+    return true;
+  }
+  if (input.permission === "control") {
+    return canControlDesktopAccount(input.accountId, input.canControl);
+  }
+  return false;
+}
+
+export function previewPortForPermission(permission: Permission): number {
+  if (permission === "control") {
+    return DESKTOP_CONTROL_PORT;
+  }
+  if (permission === "view") {
+    return DESKTOP_VIEW_PORT;
+  }
+  throw new Error("Unsupported desktop permission");
+}
+
 export function parseControlAccountAllowlist(
   raw: string | undefined,
   permitted: ReadonlySet<string>
