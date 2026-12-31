@@ -802,3 +802,151 @@ for (const silent of ["client", "upstream"] as const) {
     });
   });
 }
+
+test("grant endpoint rejects missing or malformed permission and generation payloads", async (t) => {
+  const { api, input } = await loopback(t);
+  for (const body of [
+    { accountId: input.accountId, id: input.id },
+    { accountId: input.accountId, generation: 1, id: input.id },
+    { accountId: input.accountId, id: input.id, permission: "view" },
+    { ...input, generation: 0 },
+    { ...input, generation: -1 },
+    { ...input, generation: 1.5 },
+    { ...input, permission: "admin" },
+    { ...input, permission: "" },
+    { ...input, extra: "unexpected" },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Sequential assertions against one loopback server.
+    const response = await api("grant", body);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "desktop_unavailable" });
+  }
+});
+
+test("control needs fresh authorization, a matching generation and a separate endpoint", async () => {
+  const { access, deps, input, owner, observed, issue } = await fixture();
+  const request = () =>
+    access.issue(owner, { ...input, permission: "control" });
+  await assert.rejects(request(), Refusal);
+  deps.canControl = () => true;
+  await assert.rejects(
+    access.issue(owner, { ...input, generation: 2, permission: "control" }),
+    Refusal
+  );
+  const view = await access.redeem((await issue()).grant);
+  assert.equal(view.lease.permission, "view");
+  await assert.rejects(
+    access.redeem((await request()).grant, view.lease),
+    Refusal
+  );
+  const interactive = await access.redeem((await request()).grant);
+  assert.equal(interactive.lease.permission, "control");
+  await assert.rejects(
+    access.redeem((await issue()).grant, interactive.lease),
+    Refusal
+  );
+  const url = await preview(
+    {
+      ...observed,
+      getSignedPreviewUrl: async (port) => ({
+        port,
+        sandboxId: observed.id,
+        url: signed.replace("6081", String(port)),
+      }),
+    },
+    domain,
+    interactive.lease.permission
+  );
+  assert.equal(url.hostname, "6080-opaque.preview.invalid");
+  deps.canControl = () => false;
+  await assert.rejects(access.recheck(interactive.lease), Refusal);
+  await access.recheck(view.lease);
+});
+
+test("only one controller may attach and active revocation closes it", async (t) => {
+  const { api, input, owner, deps, open, observed, server, upstream } =
+    await loopback(t);
+  const control = { ...input, permission: "control" };
+  assert.equal((await api("grant", control)).status, 403);
+  deps.canControl = (id) => id === owner.accountId;
+  assert.equal(
+    (await (await api("machines")).json()).machines[0].canControl,
+    true
+  );
+  observed.getSignedPreviewUrl = (port: number) =>
+    Promise.resolve({
+      port,
+      sandboxId: observed.id,
+      url: signed.replace("6081", String(port)),
+    });
+  const attach = async (body: unknown = control) =>
+    open((await (await api("grant", body)).json()).grant);
+  const first = await attach();
+  await once(first, "open");
+  const second = await attach();
+  await assert.rejects(once(second, "open"), /409/u);
+  assert.equal(server.metrics().active, 1);
+  assert.equal(server.metrics().controllers, 1);
+  const viewer = await attach(input);
+  await once(viewer, "open");
+  assert.equal(server.metrics().active, 2);
+  assert.equal(server.metrics().controllers, 1);
+  const [peer] = upstream.clients;
+  assert.ok(peer);
+  const closed = Promise.all([once(first, "close"), once(peer, "close")]);
+  deps.canControl = () => false;
+  await closed;
+  await t.waitFor(() => {
+    assert.equal(server.metrics().controllers, 0);
+    assert.equal(server.metrics().active, 1);
+  });
+  viewer.close();
+  await once(viewer, "close");
+  await t.waitFor(() => assert.equal(server.metrics().active, 0), {
+    timeout: 1000,
+  });
+});
+
+test("a closing upstream holds controller admission through the last socket close", {
+  timeout: 5000,
+}, async (t) => {
+  const closing = Promise.withResolvers<void>();
+  let finish: (() => void) | undefined;
+  const { access, input, owner, deps, open, observed, server, upstream } =
+    await loopback(t, (peer) => {
+      const terminate = peer.terminate.bind(peer);
+      const held = t.mock.method(peer, "terminate", () => closing.resolve());
+      finish = () => {
+        held.mock.restore();
+        terminate();
+      };
+    });
+  t.after(() => finish?.());
+  deps.canControl = () => true;
+  observed.getSignedPreviewUrl = (port: number) =>
+    Promise.resolve({
+      port,
+      sandboxId: observed.id,
+      url: signed.replace("6081", String(port)),
+    });
+  const attach = async () =>
+    open(
+      (await access.issue(owner, { ...input, permission: "control" })).grant
+    );
+  const connected = once(upstream, "connection");
+  const first = await attach();
+  await Promise.all([once(first, "open"), connected]);
+  first.terminate();
+  await closing.promise;
+  assert.equal(server.metrics().active, 0);
+  assert.equal(server.metrics().upstreams, 1);
+  assert.equal(server.metrics().controllers, 1);
+  await assert.rejects(once(await attach(), "open"), /409/u);
+  const drained = server.drain(0);
+  assert.ok(finish);
+  finish();
+  finish = undefined;
+  await drained;
+  assert.equal(server.metrics().controllers, 0);
+  assert.equal(server.metrics().upstreams, 0);
+});
