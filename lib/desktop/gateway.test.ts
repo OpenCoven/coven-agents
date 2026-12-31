@@ -376,9 +376,17 @@ test("signed preview only connects to the configured TLS domain and desktop port
   );
 });
 
-async function loopback(t: TestContext) {
+async function loopback(
+  t: TestContext,
+  observe?: (peer: WebSocket) => void,
+  silent?: "client" | "upstream"
+) {
   const f = await fixture();
-  const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  const upstream = new WebSocketServer({
+    autoPong: silent !== "upstream",
+    host: "127.0.0.1",
+    port: 0,
+  });
   await once(upstream, "listening");
   const addr = upstream.address();
   assert.ok(addr && typeof addr === "object");
@@ -393,7 +401,9 @@ async function loopback(t: TestContext) {
     domain,
     (url) => {
       assert.equal(url.pathname, "/websockify");
-      return new WebSocket(`ws://127.0.0.1:${addr.port}`);
+      const peer = new WebSocket(`ws://127.0.0.1:${addr.port}`);
+      observe?.(peer);
+      return peer;
     },
     300
   );
@@ -422,6 +432,7 @@ async function loopback(t: TestContext) {
     });
   const open = (grant: string) =>
     new WebSocket(`ws://${origin}/stream`, {
+      autoPong: silent !== "client",
       headers: { authorization: `Bearer ${grant}` },
     });
   return { ...f, api, open, server, upstream };
@@ -712,17 +723,21 @@ test("drain blocks new admissions, expires upgraded sockets and releases both pe
   const closed = Promise.all([once(peer, "close"), once(socket, "close")]);
   assert.deepEqual(server.metrics(), {
     active: 1,
+    controllers: 0,
     draining: false,
     opened: 1,
     pending: 0,
     refusals: 0,
     requests: 0,
+    upstreams: 1,
   });
   const drained = server.drain(100);
   assert.ok(server.metrics().draining);
   assert.equal(server.listening, false);
   assert.equal(socket.readyState, WebSocket.OPEN);
-  await Promise.all([closed, drained]);
+  await drained;
+  assert.equal(server.metrics().upstreams, 0);
+  await closed;
   assert.equal(server.metrics().active, 0);
 });
 

@@ -91,11 +91,13 @@ test("isolated desktop service validates reader, probes, loss of access, shutdow
         assert.equal(metrics.headers.get("cache-control"), "no-store");
         assert.deepEqual(await metrics.json(), {
           active: 0,
+          controllers: 0,
           draining: false,
           opened: 0,
           pending: 0,
           refusals: 4,
           requests: 4,
+          upstreams: 0,
         });
         await db.apply("excess");
         await get("3048/readyz", 503);
