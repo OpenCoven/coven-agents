@@ -8,16 +8,18 @@ import {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import WebSocket, { type RawData, WebSocketServer } from "ws";
-import { z } from "zod";
 import {
   type DesktopAccess,
   type DesktopLease,
   preview,
   Refusal,
 } from "./access";
+import {
+  DESKTOP_ERROR_CODES,
+  DESKTOP_GRANT_REQUEST_SCHEMA,
+  DESKTOP_RENEWAL_SCHEMA,
+} from "./permissions";
 
-const grantRequest = z.strictObject({ accountId: z.string(), id: z.string() });
-const renewal = z.strictObject({ grant: z.string().regex(/^[\w-]{43}$/u) });
 const MAX_MESSAGE = 4 * 1024 * 1024;
 const MAX_CONTROL = 512;
 
@@ -36,7 +38,7 @@ async function body(request: IncomingMessage) {
     }
   }
   try {
-    return grantRequest.parse(JSON.parse(input));
+    return DESKTOP_GRANT_REQUEST_SCHEMA.parse(JSON.parse(input));
   } catch {
     // biome-ignore lint/style/useErrorCause: Request content must not survive validation.
     throw new Refusal(400);
@@ -171,7 +173,9 @@ function relay(
       return stop();
     }
     try {
-      const { grant } = renewal.parse(JSON.parse(data.toString()));
+      const { grant } = DESKTOP_RENEWAL_SCHEMA.parse(
+        JSON.parse(data.toString())
+      );
       renewing = true;
       const started = Date.now();
       access
@@ -228,18 +232,18 @@ export function desktopGateway(
         }
       });
       if (draining) {
-        reply(response, 503, { error: "desktop_unavailable" });
+        reply(response, 503, { error: DESKTOP_ERROR_CODES.unavailable });
         return;
       }
       handle(request, access)
         .then((data) =>
           draining
-            ? reply(response, 503, { error: "desktop_unavailable" })
+            ? reply(response, 503, { error: DESKTOP_ERROR_CODES.unavailable })
             : reply(response, 200, data)
         )
         .catch((error) =>
           reply(response, error instanceof Refusal ? error.status : 503, {
-            error: "desktop_unavailable",
+            error: DESKTOP_ERROR_CODES.unavailable,
           })
         );
     }
@@ -300,7 +304,7 @@ export function desktopGateway(
         if (stale(lease)) {
           return reject();
         }
-        const url = await preview(sandbox, domain);
+        const url = await preview(sandbox, domain, lease.permission);
         if (stale(lease)) {
           return reject();
         }

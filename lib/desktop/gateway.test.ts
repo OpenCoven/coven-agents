@@ -29,7 +29,7 @@ import { desktopGateway } from "./gateway";
 const signing = generateKeyPair("RS256");
 const clientId = "client_local";
 const domain = "preview.invalid";
-const signed = `https://6080-opaque.${domain}/`;
+const signed = `https://6081-opaque.${domain}/`;
 const future = () => Date.now() + 600_000;
 
 async function sign(
@@ -88,10 +88,10 @@ async function fixture() {
     computerUse: { getStatus: async () => ({ status: "running" }) },
     domainAllowList: runnerPolicy.domainAllowList,
     getSignedPreviewUrl: (port: number, seconds: number) => {
-      assert.equal(port, 6080);
+      assert.equal(port, 6081);
       assert.equal(seconds, 30);
       return Promise.resolve({
-        port: 6080,
+        port: 6081,
         sandboxId: agent.daytonaSandboxId,
         url: signed,
       });
@@ -142,7 +142,7 @@ async function fixture() {
     );
   const token = await sign();
   const owner = await auth(token);
-  const input = { accountId, id };
+  const input = { accountId, generation: 1, id, permission: "view" as const };
   const issue = () => access.issue(owner, input);
   return {
     access,
@@ -352,12 +352,12 @@ test("signed preview only connects to the configured TLS domain and desktop port
   const { observed } = await fixture();
   assert.equal(
     (await preview(observed, domain)).href,
-    `wss://6080-opaque.${domain}/websockify`
+    `wss://6081-opaque.${domain}/websockify`
   );
   await Promise.all(
     [
       signed.replace("https", "http"),
-      signed.replace("6080", "2280"),
+      signed.replace("6081", "2280"),
       `${signed}anything`,
       signed.replace(domain, `${domain}.invalid`),
     ].map((url) =>
@@ -366,7 +366,7 @@ test("signed preview only connects to the configured TLS domain and desktop port
           {
             ...observed,
             getSignedPreviewUrl: () =>
-              Promise.resolve({ port: 6080, sandboxId: observed.id, url }),
+              Promise.resolve({ port: 6081, sandboxId: observed.id, url }),
           },
           domain
         ),
@@ -434,7 +434,15 @@ test("HTTP surface strips provider data, rejects extra fields and never accepts 
   assert.deepEqual(await list.json(), {
     accountId: input.accountId,
     email: owner.email,
-    machines: [{ id: input.id, name: "Studio", status: "ready" }],
+    machines: [
+      {
+        canControl: false,
+        generation: 1,
+        id: input.id,
+        name: "Studio",
+        status: "ready",
+      },
+    ],
     subscribed: true,
   });
   assert.equal(
@@ -449,6 +457,7 @@ test("HTTP surface strips provider data, rejects extra fields and never accepts 
   assert.deepEqual(Object.keys(await response.json()).sort(), [
     "expiresAt",
     "grant",
+    "permission",
   ]);
 });
 
@@ -534,7 +543,7 @@ for (const phase of ["authorization", "preview"]) {
         delay();
       }
       return Promise.resolve({
-        port: 6080,
+        port: 6081,
         sandboxId: observed.id,
         url: signed,
       });
@@ -557,7 +566,7 @@ test("a stalled upgrade times out and a late provider resolution cannot dial ups
   }>();
   observed.getSignedPreviewUrl = () => held.promise;
   await assert.rejects(once(open(grant), "open"), /503/);
-  held.resolve({ port: 6080, sandboxId: observed.id, url: signed });
+  held.resolve({ port: 6081, sandboxId: observed.id, url: signed });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(upstream.clients.size, 0);
 });
@@ -670,14 +679,14 @@ test("policy drift and missing desktop reservations refuse grants", async () => 
 
 test("even a valid signed URL needs the exact provider sandbox ID and numeric port", async () => {
   const { observed } = await fixture();
-  const good = { port: 6080, sandboxId: observed.id, url: signed };
+  const good = { port: 6081, sandboxId: observed.id, url: signed };
   await Promise.all(
     [
       { sandboxId: undefined },
       { sandboxId: "other" },
       { port: undefined },
       { port: 5900 },
-      { port: "6080" },
+      { port: "6081" },
     ].map((change) =>
       assert.rejects(
         preview(
