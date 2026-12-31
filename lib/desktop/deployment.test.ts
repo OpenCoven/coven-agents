@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import test, { type TestContext } from "node:test";
@@ -156,10 +157,134 @@ test("pilot preflight redacts values and keeps dry-run, live probes and subscrib
   assert.equal(report.dependencyReachable, null);
   assert.equal(report.databaseAuthorizationVerified, null);
   assert.equal(report.liveAcceptanceCompleted, null);
+  assert.equal(report.mode, "offline");
   assert.doesNotMatch(JSON.stringify(report), /fixture|client_test|\.invalid/u);
+  await Promise.all(
+    [
+      { DESKTOP_CONTROL_ACCOUNT_IDS: randomUUID() },
+      { DESKTOP_CONTROL_ACCOUNT_IDS: "" },
+      { OPENCOVEN_SCREEN_WORKOS_ISSUER_MODE: "legacy" },
+      { OPENCOVEN_SCREEN_WORKOS_CLIENT_ID: "client_other" },
+      { OPENCOVEN_SCREEN_GATEWAY: "http://gateway.invalid" },
+      { OPENCOVEN_SCREEN_GATEWAY: "https://gateway.invalid/" },
+      { OPENCOVEN_SCREEN_GATEWAY: "not-a-url" },
+      { OPENCOVEN_SCREEN_ACCOUNT_ORIGIN: "https://gateway.invalid" },
+      { OPENCOVEN_SCREEN_ACCOUNT_ORIGIN: "https://user@account.invalid" },
+    ].map(async (overrides) => {
+      const invalid = await pilotReadiness({ ...env, ...overrides });
+      assert.equal(invalid.configurationValid, false);
+      assert.doesNotMatch(
+        JSON.stringify(invalid),
+        /fixture|client_test|client_other|\.invalid/u
+      );
+    })
+  );
+  const missingEnv = await pilotReadiness({
+    ...env,
+    DAYTONA_API_KEY: undefined,
+  });
+  assert.equal(missingEnv.configurationPresent, false);
+  assert.equal(missingEnv.configurationValid, false);
+  assert.deepEqual(missingEnv.missing, ["DAYTONA_API_KEY"]);
   const enabled = await pilotReadiness({
     ...env,
     DESKTOP_CONTROL_ACCOUNT_IDS: env.DESKTOP_ACCOUNT_IDS,
   });
   assert.equal(enabled.controlEnabled, true);
+});
+
+test("a healthy process with a failed readiness check does not prove database access", async (t) => {
+  const env: NodeJS.ProcessEnv = {
+    ...environment(),
+    OPENCOVEN_SCREEN_ACCOUNT_ORIGIN: "https://account.invalid",
+    OPENCOVEN_SCREEN_GATEWAY: "https://gateway.invalid",
+    OPENCOVEN_SCREEN_WORKOS_CLIENT_ID: "client_test",
+  };
+  const probes = t.mock.method(globalThis, "fetch", (url: string) => {
+    const ok = url.endsWith("/healthz");
+    return Promise.resolve(Response.json({ ok }, { status: ok ? 200 : 503 }));
+  });
+  const report = await pilotReadiness(env, true);
+  assert.equal(probes.mock.callCount(), 2);
+  assert.equal(report.mode, "private-probes");
+  assert.equal(report.processHealthy, true);
+  assert.equal(report.gatewayReady, false);
+  assert.equal(report.dependencyReachable, null);
+  assert.equal(report.databaseAuthorizationVerified, null);
+});
+
+test("an unreachable health probe fails closed without probing readiness", async (t) => {
+  const env: NodeJS.ProcessEnv = {
+    ...environment(),
+    OPENCOVEN_SCREEN_ACCOUNT_ORIGIN: "https://account.invalid",
+    OPENCOVEN_SCREEN_GATEWAY: "https://gateway.invalid",
+    OPENCOVEN_SCREEN_WORKOS_CLIENT_ID: "client_test",
+  };
+  const probes = t.mock.method(globalThis, "fetch", () =>
+    Promise.reject(new Error("connect ECONNREFUSED"))
+  );
+  const report = await pilotReadiness(env, true);
+  assert.equal(probes.mock.callCount(), 1);
+  assert.equal(report.processHealthy, false);
+  assert.equal(report.gatewayReady, false);
+  assert.equal(report.dependencyReachable, null);
+  assert.equal(report.databaseAuthorizationVerified, null);
+});
+
+test("healthy and ready probes verify database authorization while leaving live acceptance null", async (t) => {
+  const env: NodeJS.ProcessEnv = {
+    ...environment(),
+    OPENCOVEN_SCREEN_ACCOUNT_ORIGIN: "https://account.invalid",
+    OPENCOVEN_SCREEN_GATEWAY: "https://gateway.invalid",
+    OPENCOVEN_SCREEN_WORKOS_CLIENT_ID: "client_test",
+  };
+  const probes = t.mock.method(globalThis, "fetch", () =>
+    Promise.resolve(Response.json({ ok: true }, { status: 200 }))
+  );
+  const report = await pilotReadiness(env, true);
+  assert.equal(probes.mock.callCount(), 2);
+  assert.equal(report.processHealthy, true);
+  assert.equal(report.gatewayReady, true);
+  assert.equal(report.dependencyReachable, true);
+  assert.equal(report.databaseAuthorizationVerified, true);
+  assert.equal(report.graphicalDesktopAvailable, null);
+  assert.equal(report.identityVerified, null);
+  assert.equal(report.liveAcceptanceCompleted, null);
+  assert.equal(report.machineOwnershipVerified, null);
+  assert.equal(report.subscriptionVerified, null);
+});
+
+test("desktop-gateway CLI --preflight exits cleanly on valid config and nonzero on invalid config", () => {
+  const env: NodeJS.ProcessEnv = {
+    ...environment(),
+    OPENCOVEN_SCREEN_ACCOUNT_ORIGIN: "https://account.invalid",
+    OPENCOVEN_SCREEN_GATEWAY: "https://gateway.invalid",
+    OPENCOVEN_SCREEN_WORKOS_CLIENT_ID: "client_test",
+    PATH: process.env.PATH,
+  };
+  const args = [
+    "--conditions=react-server",
+    "--import",
+    "tsx",
+    "scripts/desktop-gateway.ts",
+    "--preflight",
+  ];
+  const valid = spawnSync(process.execPath, args, {
+    encoding: "utf8",
+    env,
+    timeout: 15_000,
+  });
+  assert.equal(valid.status, 0);
+  const parsed = JSON.parse(valid.stdout);
+  assert.equal(parsed.configurationValid, true);
+  assert.equal(parsed.controlEnabled, false);
+  assert.doesNotMatch(valid.stdout, /fixture|client_test|\.invalid/u);
+
+  const invalid = spawnSync(process.execPath, args, {
+    encoding: "utf8",
+    env: { ...env, DESKTOP_CONTROL_ACCOUNT_IDS: randomUUID() },
+    timeout: 15_000,
+  });
+  assert.equal(invalid.status, 1);
+  assert.equal(JSON.parse(invalid.stdout).configurationValid, false);
 });
