@@ -4,12 +4,31 @@ import {
   fetchVerifiedWorkOSUser,
 } from "@/lib/auth/workos-access-token";
 import { DesktopAccess, workOSSessionExpiry } from "@/lib/desktop/access";
-import { desktopConfiguration, desktopProbes } from "@/lib/desktop/deployment";
+import {
+  desktopConfiguration,
+  desktopProbes,
+  pilotReadiness,
+} from "@/lib/desktop/deployment";
 import { desktopGateway } from "@/lib/desktop/gateway";
 import { daytonaClient } from "@/lib/runner/daytona/client";
 
 async function start() {
-  const { config, issuerMode, permitted, domain, runnerPolicy } =
+  if (
+    process.argv[2] === "--preflight" &&
+    (process.argv.length === 3 ||
+      (process.argv.length === 4 && process.argv[3] === "--probes"))
+  ) {
+    const report = await pilotReadiness(
+      process.env,
+      process.argv[3] === "--probes"
+    );
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.configurationValid || report.gatewayReady === false) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+  const { config, controllers, issuerMode, permitted, domain, runnerPolicy } =
     desktopConfiguration(process.env);
   if (process.argv.length === 3 && process.argv[2] === "--check") {
     console.log("Desktop configuration valid. No live dependencies checked.");
@@ -25,6 +44,7 @@ async function start() {
   const client = daytonaClient();
   const access = new DesktopAccess({
     ...desktopReaders,
+    canControl: (id) => controllers.has(id),
     permitted: (id) => permitted.has(id),
     runnerPolicy,
     sandbox: (id) => client.get(id),

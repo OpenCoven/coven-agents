@@ -29,7 +29,7 @@ import { desktopGateway } from "./gateway";
 const signing = generateKeyPair("RS256");
 const clientId = "client_local";
 const domain = "preview.invalid";
-const signed = `https://6080-opaque.${domain}/`;
+const signed = `https://6081-opaque.${domain}/`;
 const future = () => Date.now() + 600_000;
 
 async function sign(
@@ -88,10 +88,10 @@ async function fixture() {
     computerUse: { getStatus: async () => ({ status: "running" }) },
     domainAllowList: runnerPolicy.domainAllowList,
     getSignedPreviewUrl: (port: number, seconds: number) => {
-      assert.equal(port, 6080);
+      assert.equal(port, 6081);
       assert.equal(seconds, 30);
       return Promise.resolve({
-        port: 6080,
+        port: 6081,
         sandboxId: agent.daytonaSandboxId,
         url: signed,
       });
@@ -142,7 +142,7 @@ async function fixture() {
     );
   const token = await sign();
   const owner = await auth(token);
-  const input = { accountId, id };
+  const input = { accountId, generation: 1, id, permission: "view" as const };
   const issue = () => access.issue(owner, input);
   return {
     access,
@@ -352,12 +352,12 @@ test("signed preview only connects to the configured TLS domain and desktop port
   const { observed } = await fixture();
   assert.equal(
     (await preview(observed, domain)).href,
-    `wss://6080-opaque.${domain}/websockify`
+    `wss://6081-opaque.${domain}/websockify`
   );
   await Promise.all(
     [
       signed.replace("https", "http"),
-      signed.replace("6080", "2280"),
+      signed.replace("6081", "2280"),
       `${signed}anything`,
       signed.replace(domain, `${domain}.invalid`),
     ].map((url) =>
@@ -366,7 +366,7 @@ test("signed preview only connects to the configured TLS domain and desktop port
           {
             ...observed,
             getSignedPreviewUrl: () =>
-              Promise.resolve({ port: 6080, sandboxId: observed.id, url }),
+              Promise.resolve({ port: 6081, sandboxId: observed.id, url }),
           },
           domain
         ),
@@ -376,9 +376,17 @@ test("signed preview only connects to the configured TLS domain and desktop port
   );
 });
 
-async function loopback(t: TestContext) {
+async function loopback(
+  t: TestContext,
+  observe?: (peer: WebSocket) => void,
+  silent?: "client" | "upstream"
+) {
   const f = await fixture();
-  const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  const upstream = new WebSocketServer({
+    autoPong: silent !== "upstream",
+    host: "127.0.0.1",
+    port: 0,
+  });
   await once(upstream, "listening");
   const addr = upstream.address();
   assert.ok(addr && typeof addr === "object");
@@ -393,7 +401,9 @@ async function loopback(t: TestContext) {
     domain,
     (url) => {
       assert.equal(url.pathname, "/websockify");
-      return new WebSocket(`ws://127.0.0.1:${addr.port}`);
+      const peer = new WebSocket(`ws://127.0.0.1:${addr.port}`);
+      observe?.(peer);
+      return peer;
     },
     300
   );
@@ -422,6 +432,7 @@ async function loopback(t: TestContext) {
     });
   const open = (grant: string) =>
     new WebSocket(`ws://${origin}/stream`, {
+      autoPong: silent !== "client",
       headers: { authorization: `Bearer ${grant}` },
     });
   return { ...f, api, open, server, upstream };
@@ -434,7 +445,15 @@ test("HTTP surface strips provider data, rejects extra fields and never accepts 
   assert.deepEqual(await list.json(), {
     accountId: input.accountId,
     email: owner.email,
-    machines: [{ id: input.id, name: "Studio", status: "ready" }],
+    machines: [
+      {
+        canControl: false,
+        generation: 1,
+        id: input.id,
+        name: "Studio",
+        status: "ready",
+      },
+    ],
     subscribed: true,
   });
   assert.equal(
@@ -449,6 +468,7 @@ test("HTTP surface strips provider data, rejects extra fields and never accepts 
   assert.deepEqual(Object.keys(await response.json()).sort(), [
     "expiresAt",
     "grant",
+    "permission",
   ]);
 });
 
@@ -534,7 +554,7 @@ for (const phase of ["authorization", "preview"]) {
         delay();
       }
       return Promise.resolve({
-        port: 6080,
+        port: 6081,
         sandboxId: observed.id,
         url: signed,
       });
@@ -557,7 +577,7 @@ test("a stalled upgrade times out and a late provider resolution cannot dial ups
   }>();
   observed.getSignedPreviewUrl = () => held.promise;
   await assert.rejects(once(open(grant), "open"), /503/);
-  held.resolve({ port: 6080, sandboxId: observed.id, url: signed });
+  held.resolve({ port: 6081, sandboxId: observed.id, url: signed });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(upstream.clients.size, 0);
 });
@@ -670,14 +690,14 @@ test("policy drift and missing desktop reservations refuse grants", async () => 
 
 test("even a valid signed URL needs the exact provider sandbox ID and numeric port", async () => {
   const { observed } = await fixture();
-  const good = { port: 6080, sandboxId: observed.id, url: signed };
+  const good = { port: 6081, sandboxId: observed.id, url: signed };
   await Promise.all(
     [
       { sandboxId: undefined },
       { sandboxId: "other" },
       { port: undefined },
       { port: 5900 },
-      { port: "6080" },
+      { port: "6081" },
     ].map((change) =>
       assert.rejects(
         preview(
@@ -703,17 +723,21 @@ test("drain blocks new admissions, expires upgraded sockets and releases both pe
   const closed = Promise.all([once(peer, "close"), once(socket, "close")]);
   assert.deepEqual(server.metrics(), {
     active: 1,
+    controllers: 0,
     draining: false,
     opened: 1,
     pending: 0,
     refusals: 0,
     requests: 0,
+    upstreams: 1,
   });
   const drained = server.drain(100);
   assert.ok(server.metrics().draining);
   assert.equal(server.listening, false);
   assert.equal(socket.readyState, WebSocket.OPEN);
-  await Promise.all([closed, drained]);
+  await drained;
+  assert.equal(server.metrics().upstreams, 0);
+  await closed;
   assert.equal(server.metrics().active, 0);
 });
 
@@ -756,4 +780,283 @@ test("shutdown bounds a stalled authorization even if the provider never settles
   await refused;
   assert.equal(server.metrics().pending, 0);
   assert.equal(server.metrics().opened, 0);
+});
+
+for (const silent of ["client", "upstream"] as const) {
+  test(`missing ${silent} heartbeat closes both peers during valid authorization`, {
+    timeout: 5000,
+  }, async (t) => {
+    const { issue, server, open, upstream } = await loopback(
+      t,
+      undefined,
+      silent
+    );
+    const connected = once(upstream, "connection");
+    const socket = open((await issue()).grant);
+    const [peer] = await connected;
+    const ping = once(silent === "client" ? socket : peer, "ping");
+    await Promise.all([ping, once(socket, "close"), once(peer, "close")]);
+    await t.waitFor(() => {
+      assert.equal(server.metrics().active, 0);
+      assert.equal(server.metrics().upstreams, 0);
+    });
+  });
+}
+
+test("grant endpoint rejects missing or malformed permission and generation payloads", async (t) => {
+  const { api, input } = await loopback(t);
+  for (const body of [
+    { accountId: input.accountId, id: input.id },
+    { accountId: input.accountId, generation: 1, id: input.id },
+    { accountId: input.accountId, id: input.id, permission: "view" },
+    { ...input, generation: 0 },
+    { ...input, generation: -1 },
+    { ...input, generation: 1.5 },
+    { ...input, permission: "admin" },
+    { ...input, permission: "" },
+    { ...input, extra: "unexpected" },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Sequential assertions against one loopback server.
+    const response = await api("grant", body);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "desktop_unavailable" });
+  }
+});
+
+test("control needs fresh authorization, a matching generation and a separate endpoint", async () => {
+  const { access, deps, input, owner, observed, issue } = await fixture();
+  const request = () =>
+    access.issue(owner, { ...input, permission: "control" });
+  await assert.rejects(request(), Refusal);
+  deps.canControl = () => true;
+  await assert.rejects(
+    access.issue(owner, { ...input, generation: 2, permission: "control" }),
+    Refusal
+  );
+  const view = await access.redeem((await issue()).grant);
+  assert.equal(view.lease.permission, "view");
+  await assert.rejects(
+    access.redeem((await request()).grant, view.lease),
+    Refusal
+  );
+  const interactive = await access.redeem((await request()).grant);
+  assert.equal(interactive.lease.permission, "control");
+  await assert.rejects(
+    access.redeem((await issue()).grant, interactive.lease),
+    Refusal
+  );
+  const url = await preview(
+    {
+      ...observed,
+      getSignedPreviewUrl: async (port) => ({
+        port,
+        sandboxId: observed.id,
+        url: signed.replace("6081", String(port)),
+      }),
+    },
+    domain,
+    interactive.lease.permission
+  );
+  assert.equal(url.hostname, "6080-opaque.preview.invalid");
+  deps.canControl = () => false;
+  await assert.rejects(access.recheck(interactive.lease), Refusal);
+  await access.recheck(view.lease);
+});
+
+test("only one controller may attach and active revocation closes it", async (t) => {
+  const { api, input, owner, deps, open, observed, server, upstream } =
+    await loopback(t);
+  const control = { ...input, permission: "control" };
+  assert.equal((await api("grant", control)).status, 403);
+  deps.canControl = (id) => id === owner.accountId;
+  assert.equal(
+    (await (await api("machines")).json()).machines[0].canControl,
+    true
+  );
+  observed.getSignedPreviewUrl = (port: number) =>
+    Promise.resolve({
+      port,
+      sandboxId: observed.id,
+      url: signed.replace("6081", String(port)),
+    });
+  const attach = async (body: unknown = control) =>
+    open((await (await api("grant", body)).json()).grant);
+  const first = await attach();
+  await once(first, "open");
+  const second = await attach();
+  await assert.rejects(once(second, "open"), /409/u);
+  assert.equal(server.metrics().active, 1);
+  assert.equal(server.metrics().controllers, 1);
+  const viewer = await attach(input);
+  await once(viewer, "open");
+  assert.equal(server.metrics().active, 2);
+  assert.equal(server.metrics().controllers, 1);
+  const [peer] = upstream.clients;
+  assert.ok(peer);
+  const closed = Promise.all([once(first, "close"), once(peer, "close")]);
+  deps.canControl = () => false;
+  await closed;
+  await t.waitFor(() => {
+    assert.equal(server.metrics().controllers, 0);
+    assert.equal(server.metrics().active, 1);
+  });
+  viewer.close();
+  await once(viewer, "close");
+  await t.waitFor(() => assert.equal(server.metrics().active, 0), {
+    timeout: 1000,
+  });
+});
+
+test("a closing upstream holds controller admission through the last socket close", {
+  timeout: 5000,
+}, async (t) => {
+  const closing = Promise.withResolvers<void>();
+  let finish: (() => void) | undefined;
+  const { access, input, owner, deps, open, observed, server, upstream } =
+    await loopback(t, (peer) => {
+      const terminate = peer.terminate.bind(peer);
+      const held = t.mock.method(peer, "terminate", () => closing.resolve());
+      finish = () => {
+        held.mock.restore();
+        terminate();
+      };
+    });
+  t.after(() => finish?.());
+  deps.canControl = () => true;
+  observed.getSignedPreviewUrl = (port: number) =>
+    Promise.resolve({
+      port,
+      sandboxId: observed.id,
+      url: signed.replace("6081", String(port)),
+    });
+  const attach = async () =>
+    open(
+      (await access.issue(owner, { ...input, permission: "control" })).grant
+    );
+  const connected = once(upstream, "connection");
+  const first = await attach();
+  await Promise.all([once(first, "open"), connected]);
+  first.terminate();
+  await closing.promise;
+  assert.equal(server.metrics().active, 0);
+  assert.equal(server.metrics().upstreams, 1);
+  assert.equal(server.metrics().controllers, 1);
+  await assert.rejects(once(await attach(), "open"), /409/u);
+  const drained = server.drain(0);
+  assert.ok(finish);
+  finish();
+  finish = undefined;
+  await drained;
+  assert.equal(server.metrics().controllers, 0);
+  assert.equal(server.metrics().upstreams, 0);
+});
+
+test("elapsed subscriber deadline closes a live stream without a revoke command", {
+  timeout: 5000,
+}, async (t) => {
+  const { account, issue, open, upstream } = await loopback(t);
+  const expires = Date.now() + 1200;
+  account.subscribedUntil = new Date(expires);
+  const connected = once(upstream, "connection");
+  const socket = open((await issue()).grant);
+  const [peer] = await connected;
+  await Promise.all([once(socket, "close"), once(peer, "close")]);
+  assert.ok(Date.now() >= expires && Date.now() - expires < 2000);
+});
+
+test("revoked or expired control grants fail closed without opening an upstream stream", async (t) => {
+  const { access, account, deps, input, observed, open, owner, upstream } =
+    await loopback(t);
+  deps.canControl = (id) => id === owner.accountId;
+  observed.getSignedPreviewUrl = (port: number) =>
+    Promise.resolve({
+      port,
+      sandboxId: observed.id,
+      url: signed.replace("6081", String(port)),
+    });
+  const controlInput = { ...input, permission: "control" as const };
+
+  const revokedControl = await access.issue(owner, controlInput);
+  deps.canControl = () => false;
+  await assert.rejects(once(open(revokedControl.grant), "open"), /403/u);
+  await assert.rejects(once(open(revokedControl.grant), "open"), /401/u);
+  assert.equal(upstream.clients.size, 0);
+
+  deps.canControl = (id) => id === owner.accountId;
+  const bumpedVersion = await access.issue(owner, controlInput);
+  account.authVersion += 1;
+  await assert.rejects(once(open(bumpedVersion.grant), "open"), /403/u);
+  assert.equal(upstream.clients.size, 0);
+
+  const staleControl = await access.issue(
+    await access.authenticate(
+      new Request("https://gateway.invalid/", {
+        headers: { authorization: `Bearer ${await sign()}` },
+      })
+    ),
+    controlInput
+  );
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse(staleControl.expiresAt),
+  });
+  await assert.rejects(access.redeem(staleControl.grant), { status: 401 });
+  assert.equal(upstream.clients.size, 0);
+});
+
+test("cross-account control permissions stay isolated across subscribers and sandboxes", async () => {
+  const a = await fixture();
+  const b = await fixture();
+  a.deps.user = async (userId) => ({
+    email: userId === "user_A" ? a.owner.email : "b@example.invalid",
+    kind: "verified",
+  });
+  a.deps.accounts = async (email) =>
+    email === a.owner.email ? [a.account] : [b.account];
+  a.deps.permitted = () => true;
+  a.deps.canControl = (id) => id === b.account.id;
+  a.deps.agents = async (session, filter) =>
+    [a.agent, b.agent].filter(
+      (agent) =>
+        agent.tenant === session.tenant && (!filter || agent.id === filter)
+    );
+  a.deps.sandbox = async (id) =>
+    id === a.observed.id ? a.observed : b.observed;
+
+  const ownerA = await a.auth(await sign("session_A", future(), "user_A"));
+  const ownerB = await a.auth(await sign("session_B", future(), "user_B"));
+
+  const listA = await a.access.list(ownerA);
+  const listB = await a.access.list(ownerB);
+  assert.equal(listA.machines[0]?.canControl, false);
+  assert.equal(listB.machines[0]?.canControl, true);
+
+  await assert.rejects(
+    a.access.issue(ownerA, { ...a.input, permission: "control" }),
+    { status: 403 }
+  );
+  await assert.rejects(
+    a.access.issue(ownerB, { ...a.input, permission: "control" }),
+    { status: 403 }
+  );
+  await assert.rejects(
+    a.access.issue(ownerB, {
+      ...b.input,
+      id: a.input.id,
+      permission: "control",
+    }),
+    { status: 403 }
+  );
+
+  const viewLeaseA = await a.access.redeem(
+    (await a.access.issue(ownerA, a.input)).grant
+  );
+  const controlGrantB = await a.access.issue(ownerB, {
+    ...b.input,
+    permission: "control",
+  });
+  assert.equal(controlGrantB.permission, "control");
+  await assert.rejects(a.access.redeem(controlGrantB.grant, viewLeaseA.lease), {
+    status: 401,
+  });
 });

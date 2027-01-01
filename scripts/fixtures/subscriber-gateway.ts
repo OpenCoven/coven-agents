@@ -101,9 +101,9 @@ async function run() {
       computerUse: { getStatus: async () => ({ status: "running" }) },
       domainAllowList: runnerPolicy.domainAllowList,
       getSignedPreviewUrl: async () => ({
-        port: 6080,
+        port: 6081,
         sandboxId,
-        url: "https://6080-opaque.preview.invalid/",
+        url: "https://6081-opaque.preview.invalid/",
       }),
       gpu: 0,
       id: sandboxId,

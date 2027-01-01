@@ -146,7 +146,13 @@ test("PostgreSQL reserves only first-generation never-run warm pins, blocks disp
     tokenExpiry: Date.now() + 60_000,
     userId: "fixture",
   };
-  const issue = () => access.issue(owner, { accountId, id: agentId });
+  const issue = () =>
+    access.issue(owner, {
+      accountId,
+      generation: 1,
+      id: agentId,
+      permission: "view",
+    });
   await assert.rejects(issue(), Refusal);
   assert.equal(await reserveDesktop(assignment, false), true);
   await Promise.all(

@@ -14,7 +14,6 @@ import {
   type WorkOSOwnerAccount,
 } from "@/lib/auth/workos-owner";
 import type { runnerAgent } from "@/lib/db/schema";
-import { DAYTONA_NOVNC_PORT } from "@/lib/runner/daytona/live-view";
 import {
   daytonaSandboxLabels,
   daytonaSandboxName,
@@ -31,6 +30,14 @@ import {
   toSession,
 } from "@/lib/session";
 import { isSubscribedAt } from "@/lib/subscription";
+import {
+  canControlDesktopAccount,
+  isDesktopPermissionAuthorized,
+  type Permission,
+  previewPortForPermission,
+} from "./permissions";
+
+export type { Permission } from "./permissions";
 
 type Agent = Pick<
   typeof runnerAgent.$inferSelect,
@@ -66,6 +73,7 @@ export type DesktopDependencies = {
   user: (id: string) => Promise<WorkOSUserResult>;
   sessionExpiry: (userId: string, sessionId: string) => Promise<number>;
   accounts: (email: string) => Promise<readonly WorkOSOwnerAccount[]>;
+  canControl?: (accountId: string) => boolean;
   permitted: (accountId: string) => boolean;
   agents: (
     session: SubscriberSession,
@@ -84,6 +92,7 @@ type Owner = Identity & {
 };
 
 export type DesktopLease = Owner & {
+  permission: Permission;
   id: string;
   sandboxId: string;
   generation: number;
@@ -99,6 +108,7 @@ export class Refusal extends Error {
 
 export function sameDesktop(a: DesktopLease, b: DesktopLease) {
   return (
+    a.permission === b.permission &&
     a.userId === b.userId &&
     a.sessionId === b.sessionId &&
     a.email === b.email &&
@@ -310,7 +320,16 @@ export class DesktopAccess {
           const { status } = await inspect(this.deps, tenant, agent).catch(
             () => ({ status: "unavailable" })
           );
-          return { id: agent.id, name: agent.name, status };
+          return {
+            canControl: canControlDesktopAccount(
+              accountId,
+              this.deps.canControl
+            ),
+            generation: agent.sandboxGeneration,
+            id: agent.id,
+            name: agent.name,
+            status,
+          };
         })
     );
     if (owner.tokenExpiry <= Date.now()) {
@@ -322,8 +341,17 @@ export class DesktopAccess {
     return { accountId, email, machines, subscribed };
   }
 
-  private async target(owner: Owner, id: string) {
-    if (!owner.subscribed || !isCanonicalUuid(id)) {
+  private async target(owner: Owner, id: string, permission: Permission) {
+    if (
+      !(
+        isDesktopPermissionAuthorized({
+          accountId: owner.accountId,
+          canControl: this.deps.canControl,
+          permission,
+          subscribed: owner.subscribed,
+        }) && isCanonicalUuid(id)
+      )
+    ) {
       throw new Refusal(403);
     }
     const session = toSession({ id: owner.accountId, type: "subscriber" });
@@ -348,17 +376,29 @@ export class DesktopAccess {
         ...owner,
         generation: agent.sandboxGeneration,
         id,
+        permission,
         sandboxId: agent.daytonaSandboxId,
       },
       sandbox: observed.sandbox,
     };
   }
 
-  async issue(owner: Owner, input: { accountId: string; id: string }) {
+  async issue(
+    owner: Owner,
+    input: {
+      accountId: string;
+      generation: number;
+      id: string;
+      permission: Permission;
+    }
+  ) {
     if (input.accountId !== owner.accountId) {
       throw new Refusal(403);
     }
-    const { lease } = await this.target(owner, input.id);
+    const { lease } = await this.target(owner, input.id, input.permission);
+    if (input.generation !== lease.generation) {
+      throw new Refusal(403);
+    }
     const now = Date.now();
     for (const [key, item] of this.grants) {
       if (item.expires <= now) {
@@ -371,7 +411,11 @@ export class DesktopAccess {
     const grant = randomBytes(32).toString("base64url");
     const expires = Math.min(lease.deadline, now + GRANT_MS);
     this.grants.set(grant, { expires, lease });
-    return { expiresAt: new Date(expires).toISOString(), grant };
+    return {
+      expiresAt: new Date(expires).toISOString(),
+      grant,
+      permission: lease.permission,
+    };
   }
 
   async recheck(lease: DesktopLease) {
@@ -386,7 +430,7 @@ export class DesktopAccess {
     ) {
       throw new Refusal(403);
     }
-    const target = await this.target(owner, lease.id);
+    const target = await this.target(owner, lease.id, lease.permission);
     if (!sameDesktop(lease, target.lease)) {
       throw new Refusal(403);
     }
@@ -426,9 +470,14 @@ export class DesktopAccess {
   }
 }
 
-export async function preview(sandbox: Sandbox, domain: string) {
-  const signed = await sandbox.getSignedPreviewUrl(DAYTONA_NOVNC_PORT, 30);
-  if (signed.sandboxId !== sandbox.id || signed.port !== DAYTONA_NOVNC_PORT) {
+export async function preview(
+  sandbox: Sandbox,
+  domain: string,
+  permission: Permission = "view"
+) {
+  const port = previewPortForPermission(permission);
+  const signed = await sandbox.getSignedPreviewUrl(port, 30);
+  if (signed.sandboxId !== sandbox.id || signed.port !== port) {
     throw new Refusal(503);
   }
   const url = new URL(signed.url);
@@ -440,7 +489,7 @@ export async function preview(sandbox: Sandbox, domain: string) {
     url.port ||
     url.hash ||
     url.pathname !== "/" ||
-    !label.startsWith(`${DAYTONA_NOVNC_PORT}-`) ||
+    !label.startsWith(`${port}-`) ||
     url.hostname !== `${label}.${domain}`
   ) {
     throw new Refusal(503);
